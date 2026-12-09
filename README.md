@@ -43,11 +43,12 @@ PocketLedger helps you track daily income and expenses, monitor monthly spending
 
 ---
 
-## Get the Android APK (GitHub Actions)
+## Get the Android APK
 
-1. Open the **Actions** tab in this repository and select the latest **CI** workflow run.
-2. Once **`android-apk-build`** finishes, download **`PocketLedger-Android-APK`** under **Artifacts**.
-3. Unzip it and install `PocketLedger-debug.apk` on your Android phone.
+1. Open the [**Releases**](https://github.com/YashrajMiyatra/pocketledger/releases/latest) page in this repository (also listed under **Releases** on the right sidebar).
+2. Download **`PocketLedger-debug.apk`** directly onto your Android phone and tap it to install.
+
+*(You can also download it from the **Actions** tab → latest **CI** run → **Artifacts** → **`PocketLedger-Android-APK`**.)*
 
 ---
 
