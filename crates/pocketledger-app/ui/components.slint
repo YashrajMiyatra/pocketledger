@@ -1,0 +1,283 @@
+import { Palette } from "theme.slint";
+
+export struct TxItem {
+    id: int,
+    title: string,
+    category-label: string,
+    category-tag: string,
+    category-color: color,
+    date: string,
+    amount-text: string,
+    is-income: bool,
+    note: string,
+}
+
+export struct CategoryBudgetItem {
+    category-index: int,
+    label: string,
+    tag: string,
+    accent: color,
+    spent-text: string,
+    limit-text: string,
+    percent-text: string,
+    ratio: float,
+    over-budget: bool,
+}
+
+export struct OptionChip {
+    index: int,
+    label: string,
+    selected: bool,
+    accent: color,
+}
+
+export component InputBox inherits Rectangle {
+    in property <string> placeholder: "";
+    in-out property <string> text: "";
+    in property <InputType> input-type: InputType.text;
+    callback edited(string);
+
+    height: 42px;
+    border-radius: 10px;
+    background: Palette.bg-input;
+    border-width: 1px;
+    border-color: input.has-focus ? Palette.border-focus : Palette.border-subtle;
+
+    Text {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.placeholder;
+        color: Palette.text-muted;
+        font-size: 13px;
+        visible: root.text == "";
+    }
+
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        vertical-alignment: center;
+        color: Palette.text-primary;
+        font-size: 14px;
+        input-type: root.input-type;
+        single-line: true;
+        text <=> root.text;
+        edited => { root.edited(self.text); }
+    }
+}
+
+export component PillButton inherits Rectangle {
+    in property <string> label: "";
+    in property <color> fill: Palette.accent-sky;
+    in property <color> label-color: #082f49;
+    in property <bool> outlined: false;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 10px;
+    background: root.outlined ? transparent : (touch.pressed ? root.fill.darker(0.15) : root.fill);
+    border-width: root.outlined ? 1px : 0px;
+    border-color: Palette.border-subtle;
+
+    Text {
+        text: root.label;
+        color: root.outlined ? Palette.text-primary : root.label-color;
+        font-size: 13px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component TxRow inherits Rectangle {
+    in property <TxItem> item;
+    in property <bool> allow-delete: true;
+    callback row-clicked(int);
+    callback delete-clicked(int);
+
+    height: item.note == "" ? 64px : 78px;
+    border-radius: 14px;
+    background: row-touch.pressed ? Palette.bg-card-alt : Palette.bg-card;
+    border-width: 1px;
+    border-color: Palette.border-subtle;
+
+    row-touch := TouchArea {
+        clicked => { root.row-clicked(item.id); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 10px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: 10px;
+            horizontal-stretch: 1;
+
+            Rectangle {
+                width: 38px;
+                height: 38px;
+                border-radius: 10px;
+                background: item.category-color.with-alpha(0.18);
+                border-width: 1px;
+                border-color: item.category-color.with-alpha(0.45);
+
+                Text {
+                    text: item.category-tag;
+                    color: item.category-color;
+                    font-size: 12px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                horizontal-stretch: 1;
+
+                Text {
+                    text: item.title;
+                    color: Palette.text-primary;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: item.category-label + " · " + item.date;
+                    color: Palette.text-secondary;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+
+                if item.note != "": Text {
+                    text: item.note;
+                    color: Palette.text-muted;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+
+            Text {
+                text: item.amount-text;
+                color: item.is-income ? Palette.accent-emerald : Palette.text-primary;
+                font-size: 14px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            if root.allow-delete: Rectangle {
+                width: 26px;
+                height: 26px;
+                border-radius: 8px;
+                background: del-touch.pressed ? Palette.accent-rose.with-alpha(0.28) : Palette.bg-card-alt;
+
+                Text {
+                    text: "×";
+                    color: Palette.text-secondary;
+                    font-size: 16px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                del-touch := TouchArea {
+                    clicked => { root.delete-clicked(item.id); }
+                }
+            }
+        }
+    }
+}
+
+export component BudgetBarRow inherits Rectangle {
+    in property <CategoryBudgetItem> item;
+    in property <bool> interactive: false;
+    callback select-category(int);
+
+    height: 76px;
+    border-radius: 14px;
+    background: Palette.bg-card;
+    border-width: 1px;
+    border-color: item.over-budget ? Palette.accent-rose.with-alpha(0.55) : Palette.border-subtle;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 6px;
+                    background: item.accent.with-alpha(0.22);
+
+                    Text {
+                        text: item.tag;
+                        color: item.accent;
+                        font-size: 10px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: item.label;
+                    color: Palette.text-primary;
+                    font-size: 13px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: item.spent-text + " / " + item.limit-text + " (" + item.percent-text + ")";
+                color: item.over-budget ? Palette.accent-rose : Palette.text-secondary;
+                font-size: 11px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+
+        Rectangle {
+            height: 8px;
+            border-radius: 4px;
+            background: Palette.bg-input;
+            clip: true;
+
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                height: parent.height;
+                border-radius: 4px;
+                width: parent.width * clamp(item.ratio, 0.0, 1.0);
+                background: item.over-budget ? Palette.accent-rose : (item.ratio >= 0.8 ? Palette.accent-amber : item.accent);
+            }
+        }
+    }
+
+    if root.interactive: TouchArea {
+        clicked => { root.select-category(item.category-index); }
+    }
+}

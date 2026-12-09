@@ -1,0 +1,993 @@
+import { Palette } from "theme.slint";
+import {
+    TxItem,
+    CategoryBudgetItem,
+    OptionChip,
+    InputBox,
+    PillButton,
+    TxRow,
+    BudgetBarRow,
+} from "components.slint";
+
+export { TxItem, CategoryBudgetItem, OptionChip }
+
+export component MainWindow inherits Window {
+    title: "PocketLedger";
+    preferred-width: 390px;
+    preferred-height: 820px;
+    min-width: 340px;
+    min-height: 600px;
+    background: Palette.bg-root;
+
+    // Navigation & period state
+    in-out property <int> active-tab: 0; // 0: Overview, 1: Activity, 2: Budgets, 3: Settings
+    in property <string> period-label: "2026-12";
+    in property <length> safe-top: 0px;
+    in property <length> safe-bottom: 0px;
+
+    // Summary metrics
+    in property <string> net-balance-text: "$0.00";
+    in property <string> total-income-text: "$0.00";
+    in property <string> total-expense-text: "$0.00";
+    in property <string> budget-status-text: "$0.00 left";
+    in property <string> budget-percent-text: "0%";
+    in property <string> savings-rate-text: "0% saved";
+    in property <float> budget-ratio: 0.0;
+    in property <bool> over-budget: false;
+    in property <string> transaction-count-text: "0 entries";
+
+    // Lists
+    in property <[TxItem]> recent-transactions;
+    in property <[TxItem]> filtered-transactions;
+    in property <[CategoryBudgetItem]> category-budgets;
+
+    // Activity filters
+    in-out property <string> search-query: "";
+    in-out property <int> kind-filter: 0; // 0: All, 1: Expense, 2: Income
+
+    // Budget editor state
+    in-out property <int> selected-budget-category: 0;
+    in property <string> selected-budget-category-label: "Food & Dining";
+    in-out property <string> budget-limit-input: "";
+    in property <string> budget-feedback: "";
+    in property <bool> budget-feedback-error: false;
+
+    // Settings state
+    in property <[OptionChip]> currency-chips;
+    in-out property <string> overall-budget-input: "";
+    in property <string> settings-feedback: "";
+    in property <bool> settings-feedback-error: false;
+    in property <string> storage-path-text: "";
+
+    // Add / Edit Transaction modal state
+    in-out property <bool> show-add-modal: false;
+    in-out property <int> editing-tx-id: -1;
+    in-out property <bool> form-is-income: false;
+    in-out property <string> form-title: "";
+    in-out property <string> form-amount: "";
+    in-out property <string> form-date: "";
+    in-out property <string> form-note: "";
+    in-out property <int> form-category-index: 0;
+    in property <[OptionChip]> form-category-chips;
+    in property <string> form-error: "";
+
+    // Callbacks to Rust
+    callback prev-period();
+    callback next-period();
+    callback search-changed(string);
+    callback kind-filter-changed(int);
+    callback delete-transaction(int);
+    callback open-add-modal();
+    callback open-edit-modal(int);
+    callback select-form-category(int);
+    callback submit-transaction();
+    callback select-budget-category(int);
+    callback save-category-budget();
+    callback select-currency(int);
+    callback save-overall-budget();
+    callback export-csv();
+    callback reset-demo-data();
+    callback clear-all-data();
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // Top App Bar
+        Rectangle {
+            height: 60px + root.safe-top;
+            background: Palette.bg-root;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 8px + root.safe-top;
+                alignment: space-between;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+
+                    Text {
+                        text: "PocketLedger";
+                        color: Palette.text-primary;
+                        font-size: 18px;
+                        font-weight: 800;
+                    }
+                    Text {
+                        text: root.transaction-count-text;
+                        color: Palette.text-muted;
+                        font-size: 11px;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    // Period stepper pill
+                    Rectangle {
+                        height: 34px;
+                        border-radius: 10px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            spacing: 4px;
+
+                            Rectangle {
+                                width: 26px;
+                                height: 26px;
+                                border-radius: 7px;
+                                background: prev-t.pressed ? Palette.bg-card-alt : transparent;
+
+                                Text {
+                                    text: "‹";
+                                    color: Palette.text-secondary;
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+
+                                prev-t := TouchArea {
+                                    clicked => { root.prev-period(); }
+                                }
+                            }
+
+                            Text {
+                                text: root.period-label;
+                                color: Palette.text-primary;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                                min-width: 56px;
+                                horizontal-alignment: center;
+                            }
+
+                            Rectangle {
+                                width: 26px;
+                                height: 26px;
+                                border-radius: 7px;
+                                background: next-t.pressed ? Palette.bg-card-alt : transparent;
+
+                                Text {
+                                    text: "›";
+                                    color: Palette.text-secondary;
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+
+                                next-t := TouchArea {
+                                    clicked => { root.next-period(); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick + Add button
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 10px;
+                        background: add-t.pressed ? Palette.accent-sky.darker(0.15) : Palette.accent-sky;
+
+                        Text {
+                            text: "+";
+                            color: #082f49;
+                            font-size: 20px;
+                            font-weight: 800;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        add-t := TouchArea {
+                            clicked => { root.open-add-modal(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Main Content Area
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+
+            // TAB 0: OVERVIEW
+            if root.active-tab == 0: Flickable {
+                width: parent.width;
+                height: parent.height;
+
+                VerticalLayout {
+                    width: parent.width;
+                    alignment: start;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 6px;
+                    padding-bottom: 18px;
+                    spacing: 14px;
+
+                    // Hero Balance Card
+                    Rectangle {
+                        border-radius: 18px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 12px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text {
+                                    text: "NET BALANCE";
+                                    color: Palette.text-muted;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    letter-spacing: 0.8px;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    height: 22px;
+                                    border-radius: 6px;
+                                    background: Palette.bg-input;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        Text {
+                                            text: root.savings-rate-text;
+                                            color: Palette.accent-sky;
+                                            font-size: 11px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: root.net-balance-text;
+                                color: Palette.text-primary;
+                                font-size: 28px;
+                                font-weight: 800;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 54px;
+                                    border-radius: 12px;
+                                    background: Palette.bg-input;
+
+                                    VerticalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        alignment: center;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: "Income";
+                                            color: Palette.text-secondary;
+                                            font-size: 11px;
+                                        }
+                                        Text {
+                                            text: root.total-income-text;
+                                            color: Palette.accent-emerald;
+                                            font-size: 15px;
+                                            font-weight: 700;
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 54px;
+                                    border-radius: 12px;
+                                    background: Palette.bg-input;
+
+                                    VerticalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        alignment: center;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: "Spent";
+                                            color: Palette.text-secondary;
+                                            font-size: 11px;
+                                        }
+                                        Text {
+                                            text: root.total-expense-text;
+                                            color: Palette.accent-rose;
+                                            font-size: 15px;
+                                            font-weight: 700;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Monthly Budget Progress
+                            VerticalLayout {
+                                spacing: 6px;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text {
+                                        text: "Monthly Budget (" + root.budget-percent-text + ")";
+                                        color: Palette.text-secondary;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: root.budget-status-text;
+                                        color: root.over-budget ? Palette.accent-rose : Palette.accent-emerald;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 9px;
+                                    border-radius: 5px;
+                                    background: Palette.bg-input;
+                                    clip: true;
+
+                                    Rectangle {
+                                        x: 0px;
+                                        y: 0px;
+                                        height: parent.height;
+                                        border-radius: 5px;
+                                        width: parent.width * clamp(root.budget-ratio, 0.0, 1.0);
+                                        background: root.over-budget ? Palette.accent-rose : (root.budget-ratio >= 0.8 ? Palette.accent-amber : Palette.accent-sky);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Top Categories Section
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: "Top Spending Categories";
+                            color: Palette.text-primary;
+                            font-size: 15px;
+                            font-weight: 700;
+                        }
+                        TouchArea {
+                            width: 68px;
+                            height: 22px;
+                            clicked => { root.active-tab = 2; }
+                            Text {
+                                text: "Budgets ›";
+                                color: Palette.accent-sky;
+                                font-size: 12px;
+                                font-weight: 600;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        for cat[idx] in root.category-budgets: BudgetBarRow {
+                            visible: idx < 3;
+                            height: idx < 3 ? 76px : 0px;
+                            item: cat;
+                        }
+                    }
+
+                    // Recent Transactions Section
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: "Recent Activity";
+                            color: Palette.text-primary;
+                            font-size: 15px;
+                            font-weight: 700;
+                        }
+                        TouchArea {
+                            width: 68px;
+                            height: 22px;
+                            clicked => { root.active-tab = 1; }
+                            Text {
+                                text: "See all ›";
+                                color: Palette.accent-sky;
+                                font-size: 12px;
+                                font-weight: 600;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.recent-transactions.length == 0: Rectangle {
+                        height: 70px;
+                        border-radius: 14px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+                        Text {
+                            text: "No transactions for this period yet. Tap + to add one.";
+                            color: Palette.text-muted;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        for tx in root.recent-transactions: TxRow {
+                            item: tx;
+                            row-clicked(id) => { root.open-edit-modal(id); }
+                            delete-clicked(id) => { root.delete-transaction(id); }
+                        }
+                    }
+                }
+            }
+
+            // TAB 1: ACTIVITY
+            if root.active-tab == 1: Flickable {
+                width: parent.width;
+                height: parent.height;
+
+                VerticalLayout {
+                    width: parent.width;
+                    alignment: start;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 6px;
+                    padding-bottom: 18px;
+                    spacing: 12px;
+
+                    InputBox {
+                        placeholder: "Search title, category, or note...";
+                        text <=> root.search-query;
+                        edited(val) => { root.search-changed(val); }
+                    }
+
+                    // Search trigger helper (syncs edits immediately)
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        PillButton {
+                            horizontal-stretch: 1;
+                            height: 34px;
+                            label: "All";
+                            fill: root.kind-filter == 0 ? Palette.accent-sky : Palette.bg-card;
+                            label-color: root.kind-filter == 0 ? #082f49 : Palette.text-secondary;
+                            clicked => {
+                                root.kind-filter = 0;
+                                root.kind-filter-changed(0);
+                            }
+                        }
+                        PillButton {
+                            horizontal-stretch: 1;
+                            height: 34px;
+                            label: "Expenses";
+                            fill: root.kind-filter == 1 ? Palette.accent-rose : Palette.bg-card;
+                            label-color: root.kind-filter == 1 ? #ffffff : Palette.text-secondary;
+                            clicked => {
+                                root.kind-filter = 1;
+                                root.kind-filter-changed(1);
+                            }
+                        }
+                        PillButton {
+                            horizontal-stretch: 1;
+                            height: 34px;
+                            label: "Income";
+                            fill: root.kind-filter == 2 ? Palette.accent-emerald : Palette.bg-card;
+                            label-color: root.kind-filter == 2 ? #052e16 : Palette.text-secondary;
+                            clicked => {
+                                root.kind-filter = 2;
+                                root.kind-filter-changed(2);
+                            }
+                        }
+                        PillButton {
+                            width: 72px;
+                            height: 34px;
+                            label: "Filter";
+                            fill: Palette.bg-card-alt;
+                            label-color: Palette.accent-sky;
+                            clicked => { root.search-changed(root.search-query); }
+                        }
+                    }
+
+                    if root.filtered-transactions.length == 0: Rectangle {
+                        height: 80px;
+                        border-radius: 14px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+                        Text {
+                            text: "No matching transactions.";
+                            color: Palette.text-muted;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        for tx in root.filtered-transactions: TxRow {
+                            item: tx;
+                            row-clicked(id) => { root.open-edit-modal(id); }
+                            delete-clicked(id) => { root.delete-transaction(id); }
+                        }
+                    }
+                }
+            }
+
+            // TAB 2: BUDGETS
+            if root.active-tab == 2: Flickable {
+                width: parent.width;
+                height: parent.height;
+
+                VerticalLayout {
+                    width: parent.width;
+                    alignment: start;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 6px;
+                    padding-bottom: 18px;
+                    spacing: 12px;
+
+                    // Category Limit Editor Card
+                    Rectangle {
+                        border-radius: 16px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            Text {
+                                text: "Edit Category Limit: " + root.selected-budget-category-label;
+                                color: Palette.text-primary;
+                                font-size: 14px;
+                                font-weight: 700;
+                            }
+
+                            Text {
+                                text: "Tap any category bar below to select it, then set its monthly limit.";
+                                color: Palette.text-muted;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                InputBox {
+                                    horizontal-stretch: 1;
+                                    placeholder: "Monthly limit (e.g. 500.00)";
+                                    text <=> root.budget-limit-input;
+                                    input-type: InputType.decimal;
+                                }
+                                PillButton {
+                                    width: 84px;
+                                    height: 42px;
+                                    label: "Save";
+                                    clicked => { root.save-category-budget(); }
+                                }
+                            }
+
+                            if root.budget-feedback != "": Text {
+                                text: root.budget-feedback;
+                                color: root.budget-feedback-error ? Palette.accent-rose : Palette.accent-emerald;
+                                font-size: 12px;
+                                font-weight: 600;
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        for cat in root.category-budgets: BudgetBarRow {
+                            item: cat;
+                            interactive: true;
+                            select-category(idx) => { root.select-budget-category(idx); }
+                        }
+                    }
+                }
+            }
+
+            // TAB 3: SETTINGS
+            if root.active-tab == 3: Flickable {
+                width: parent.width;
+                height: parent.height;
+
+                VerticalLayout {
+                    width: parent.width;
+                    alignment: start;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 6px;
+                    padding-bottom: 18px;
+                    spacing: 14px;
+
+                    // Currency Selector Card
+                    Rectangle {
+                        vertical-stretch: 0;
+                        border-radius: 16px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            Text {
+                                text: "Display Currency";
+                                color: Palette.text-primary;
+                                font-size: 14px;
+                                font-weight: 700;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                for chip in root.currency-chips: Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 36px;
+                                    border-radius: 9px;
+                                    background: chip.selected ? Palette.accent-sky : Palette.bg-input;
+                                    border-width: 1px;
+                                    border-color: chip.selected ? Palette.accent-sky : Palette.border-subtle;
+
+                                    Text {
+                                        text: chip.label;
+                                        color: chip.selected ? #082f49 : Palette.text-primary;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+
+                                    TouchArea {
+                                        clicked => { root.select-currency(chip.index); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Overall Monthly Budget Card
+                    Rectangle {
+                        vertical-stretch: 0;
+                        border-radius: 16px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            Text {
+                                text: "Overall Monthly Budget";
+                                color: Palette.text-primary;
+                                font-size: 14px;
+                                font-weight: 700;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                InputBox {
+                                    horizontal-stretch: 1;
+                                    placeholder: "e.g. 2600.00";
+                                    text <=> root.overall-budget-input;
+                                    input-type: InputType.decimal;
+                                }
+                                PillButton {
+                                    width: 84px;
+                                    height: 42px;
+                                    label: "Update";
+                                    clicked => { root.save-overall-budget(); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Data & Export Card
+                    Rectangle {
+                        vertical-stretch: 0;
+                        border-radius: 16px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            Text {
+                                text: "Local Ledger & Export";
+                                color: Palette.text-primary;
+                                font-size: 14px;
+                                font-weight: 700;
+                            }
+
+                            Text {
+                                text: "Data file: " + root.storage-path-text;
+                                color: Palette.text-muted;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+
+                            PillButton {
+                                label: "Export CSV";
+                                fill: Palette.accent-emerald;
+                                label-color: #052e16;
+                                clicked => { root.export-csv(); }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                PillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Reset Demo Data";
+                                    outlined: true;
+                                    clicked => { root.reset-demo-data(); }
+                                }
+                                PillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Clear All";
+                                    fill: Palette.accent-rose.with-alpha(0.2);
+                                    label-color: Palette.accent-rose;
+                                    clicked => { root.clear-all-data(); }
+                                }
+                            }
+
+                            if root.settings-feedback != "": Text {
+                                text: root.settings-feedback;
+                                color: root.settings-feedback-error ? Palette.accent-rose : Palette.accent-emerald;
+                                font-size: 12px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Mobile Tab Bar
+        Rectangle {
+            height: 62px + root.safe-bottom;
+            background: Palette.nav-bg;
+            border-width: 1px;
+            border-color: Palette.border-subtle;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-bottom: 4px + root.safe-bottom;
+
+                for tab[idx] in [
+                    { label: "Overview", icon: "◫" },
+                    { label: "Activity", icon: "☰" },
+                    { label: "Budgets", icon: "◔" },
+                    { label: "Settings", icon: "⚙" },
+                ]: Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+
+                        Text {
+                            text: tab.icon;
+                            color: root.active-tab == idx ? Palette.accent-sky : Palette.text-muted;
+                            font-size: 16px;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: tab.label;
+                            color: root.active-tab == idx ? Palette.accent-sky : Palette.text-muted;
+                            font-size: 11px;
+                            font-weight: root.active-tab == idx ? 700 : 500;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    TouchArea {
+                        clicked => { root.active-tab = idx; }
+                    }
+                }
+            }
+        }
+    }
+
+    // Add Transaction Modal Overlay
+    if root.show-add-modal: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #020617cc;
+
+        // Absorb taps behind the sheet
+        TouchArea { }
+
+        Rectangle {
+            x: 14px;
+            y: max(20px, (parent.height - self.height) / 2);
+            width: parent.width - 28px;
+            height: modal-body.preferred-height;
+            border-radius: 20px;
+            background: Palette.bg-card;
+            border-width: 1px;
+            border-color: Palette.border-subtle;
+
+            modal-body := VerticalLayout {
+                alignment: start;
+                padding: 16px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: root.editing-tx-id >= 0 ? "Edit Transaction" : "New Transaction";
+                        color: Palette.text-primary;
+                        font-size: 17px;
+                        font-weight: 800;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        width: 30px;
+                        height: 30px;
+                        clicked => { root.show-add-modal = false; }
+                        Text {
+                            text: "✕";
+                            color: Palette.text-secondary;
+                            font-size: 16px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Expense / Income Toggle
+                HorizontalLayout {
+                    spacing: 8px;
+                    PillButton {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        label: "Expense";
+                        fill: !root.form-is-income ? Palette.accent-rose : Palette.bg-input;
+                        label-color: !root.form-is-income ? #ffffff : Palette.text-secondary;
+                        clicked => { root.form-is-income = false; }
+                    }
+                    PillButton {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        label: "Income";
+                        fill: root.form-is-income ? Palette.accent-emerald : Palette.bg-input;
+                        label-color: root.form-is-income ? #052e16 : Palette.text-secondary;
+                        clicked => { root.form-is-income = true; }
+                    }
+                }
+
+                InputBox {
+                    placeholder: "Title (e.g. Coffee, Rent, Salary)";
+                    text <=> root.form-title;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    InputBox {
+                        horizontal-stretch: 1;
+                        placeholder: "Amount (e.g. 24.50)";
+                        text <=> root.form-amount;
+                        input-type: InputType.decimal;
+                    }
+                    InputBox {
+                        width: 122px;
+                        placeholder: "YYYY-MM-DD";
+                        text <=> root.form-date;
+                    }
+                }
+
+                Text {
+                    text: "Category";
+                    color: Palette.text-secondary;
+                    font-size: 11px;
+                    font-weight: 700;
+                }
+
+                Flickable {
+                    height: 36px;
+                    vertical-stretch: 0;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for chip in root.form-category-chips: Rectangle {
+                            min-width: 82px;
+                            height: 32px;
+                            border-radius: 8px;
+                            background: chip.selected ? chip.accent : Palette.bg-input;
+                            border-width: 1px;
+                            border-color: chip.selected ? chip.accent : Palette.border-subtle;
+
+                            Text {
+                                text: chip.label;
+                                color: chip.selected ? #0b1220 : Palette.text-primary;
+                                font-size: 11px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            TouchArea {
+                                clicked => { root.select-form-category(chip.index); }
+                            }
+                        }
+                    }
+                }
+
+                InputBox {
+                    placeholder: "Optional note";
+                    text <=> root.form-note;
+                }
+
+                if root.form-error != "": Text {
+                    text: root.form-error;
+                    color: Palette.accent-rose;
+                    font-size: 12px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    PillButton {
+                        horizontal-stretch: 1;
+                        label: "Cancel";
+                        outlined: true;
+                        clicked => { root.show-add-modal = false; }
+                    }
+                    PillButton {
+                        horizontal-stretch: 2;
+                        label: root.editing-tx-id >= 0 ? "Update Entry" : "Save Entry";
+                        fill: Palette.accent-sky;
+                        label-color: #082f49;
+                        clicked => { root.submit-transaction(); }
+                    }
+                }
+            }
+        }
+    }
+}

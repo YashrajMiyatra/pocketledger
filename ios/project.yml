@@ -1,0 +1,40 @@
+name: PocketLedger
+options:
+  bundleIdPrefix: com.pocketledger
+  deploymentTarget:
+    iOS: "16.0"
+configs:
+  Debug: debug
+  Release: release
+targets:
+  PocketLedger:
+    type: application
+    platform: iOS
+    sources:
+      - path: PocketLedger
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pocketledger.app
+        INFOPLIST_FILE: PocketLedger/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        LIBRARY_SEARCH_PATHS:
+          - "$(PROJECT_DIR)/build"
+        OTHER_LDFLAGS:
+          - "-lpocketledger_app"
+          - "-lc++"
+        ENABLE_BITCODE: NO
+    preBuildScripts:
+      - name: Build Rust Static Library
+        script: |
+          "$PROJECT_DIR/build_rust.sh"
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: Foundation.framework
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: QuartzCore.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreText.framework
+      - sdk: CoreFoundation.framework
+      - sdk: Security.framework

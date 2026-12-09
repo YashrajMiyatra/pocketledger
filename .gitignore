@@ -1,0 +1,7 @@
+/target/
+android/.gradle/
+android/app/build/
+android/app/src/main/jniLibs/
+ios/build/
+ios/*.xcodeproj/
+.DS_Store

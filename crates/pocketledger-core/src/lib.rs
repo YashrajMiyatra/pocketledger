@@ -1,0 +1,202 @@
+pub mod analytics;
+pub mod model;
+pub mod storage;
+
+pub use analytics::{
+    available_months, compute_category_breakdown, compute_summary, filtered_transactions,
+    CategoryBreakdownItem, KindFilter, LedgerSummary,
+};
+pub use model::{
+    default_category_budgets, parse_positive_minor, today_iso_date, validate_iso_date, BudgetRule,
+    Category, Currency, LedgerSnapshot, NewTransactionInput, Transaction, TransactionKind,
+};
+pub use storage::{export_csv, load_or_seed, save_atomic, seed_demo_snapshot};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_temp_dir(label: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("pocketledger_test_{label}_{nanos}"))
+    }
+
+    #[test]
+    fn formats_and_parses_currencies_accurately() {
+        assert_eq!(Currency::Usd.format_minor(123_456), "$1,234.56");
+        assert_eq!(Currency::Usd.format_minor(-4_250), "-$42.50");
+        assert_eq!(Currency::Jpy.format_minor(15_800), "¥15,800");
+        assert_eq!(Currency::Inr.format_signed_minor(9_900, TransactionKind::Expense), "-₹99.00");
+        assert_eq!(Currency::Eur.format_signed_minor(50_000, TransactionKind::Income), "+€500.00");
+
+        assert_eq!(parse_positive_minor("$1,234.50", Currency::Usd).unwrap(), 123_450);
+        assert_eq!(parse_positive_minor("42.5", Currency::Usd).unwrap(), 4_250);
+        assert_eq!(parse_positive_minor("¥1500", Currency::Jpy).unwrap(), 1_500);
+
+        assert!(parse_positive_minor("0", Currency::Usd).is_err());
+        assert!(parse_positive_minor("-10.00", Currency::Usd).is_err());
+        assert!(parse_positive_minor("12.345", Currency::Usd).is_err());
+        assert!(parse_positive_minor("12.50", Currency::Jpy).is_err());
+    }
+
+    #[test]
+    fn validates_iso_dates_including_leap_years() {
+        assert_eq!(validate_iso_date("2024-02-29").unwrap(), "2024-02-29");
+        assert!(validate_iso_date("2025-02-29").is_err());
+        assert!(validate_iso_date("2026-13-01").is_err());
+        assert!(validate_iso_date("2026/12/09").is_err());
+    }
+
+    #[test]
+    fn add_delete_filter_and_budget_summary_work() {
+        let mut ledger = LedgerSnapshot::default();
+        let income_id = ledger
+            .add_transaction(NewTransactionInput {
+                title: "Paycheck".to_string(),
+                amount_raw: "3000".to_string(),
+                kind: TransactionKind::Income,
+                category: Category::Salary,
+                date: "2026-12-01".to_string(),
+                note: "Direct deposit".to_string(),
+            })
+            .unwrap();
+
+        let expense_id = ledger
+            .add_transaction(NewTransactionInput {
+                title: "Dinner".to_string(),
+                amount_raw: "65.40".to_string(),
+                kind: TransactionKind::Expense,
+                category: Category::Food,
+                date: "2026-12-09".to_string(),
+                note: "Thai food".to_string(),
+            })
+            .unwrap();
+
+        assert_ne!(income_id, expense_id);
+        let summary = compute_summary(&ledger, Some("2026-12"));
+        assert_eq!(summary.total_income_minor, 300_000);
+        assert_eq!(summary.total_expense_minor, 6_540);
+        assert_eq!(summary.net_balance_minor, 293_460);
+        assert!(!summary.over_budget);
+
+        let search_hits = filtered_transactions(&ledger, Some("2026-12"), KindFilter::Expense, "thai");
+        assert_eq!(search_hits.len(), 1);
+        assert_eq!(search_hits[0].title, "Dinner");
+
+        assert!(ledger.delete_transaction(expense_id));
+        assert!(!ledger.delete_transaction(expense_id));
+        let updated = compute_summary(&ledger, Some("2026-12"));
+        assert_eq!(updated.total_expense_minor, 0);
+    }
+
+    #[test]
+    fn category_budget_breakdown_flags_over_budget() {
+        let mut ledger = LedgerSnapshot::default();
+        ledger.set_category_budget(Category::Food, "100.00").unwrap();
+        ledger
+            .add_transaction(NewTransactionInput {
+                title: "Groceries".to_string(),
+                amount_raw: "125.00".to_string(),
+                kind: TransactionKind::Expense,
+                category: Category::Food,
+                date: "2026-12-05".to_string(),
+                note: String::new(),
+            })
+            .unwrap();
+
+        let breakdown = compute_category_breakdown(&ledger, Some("2026-12"));
+        let food = breakdown.iter().find(|b| b.category == Category::Food).unwrap();
+        assert_eq!(food.spent_minor, 12_500);
+        assert_eq!(food.limit_minor, 10_000);
+        assert!(food.over_budget);
+    }
+
+    #[test]
+    fn atomic_json_roundtrip_and_csv_export() {
+        let dir = unique_temp_dir("roundtrip");
+        let db_path = dir.join("ledger.json");
+        let csv_path = dir.join("export.csv");
+
+        let seeded = load_or_seed(&db_path).unwrap();
+        assert!(!seeded.transactions.is_empty());
+
+        let reloaded = load_or_seed(&db_path).unwrap();
+        assert_eq!(seeded, reloaded);
+
+        let exported_rows = export_csv(&csv_path, &reloaded).unwrap();
+        assert_eq!(exported_rows, reloaded.transactions.len());
+
+        let csv_text = std::fs::read_to_string(&csv_path).unwrap();
+        assert!(csv_text.starts_with("id,date,kind,category,title,amount,currency,note\n"));
+        assert!(csv_text.contains("Trader Joe's Groceries"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_transaction_validates_and_preserves_on_error() {
+        let mut ledger = LedgerSnapshot::default();
+        let id = ledger
+            .add_transaction(NewTransactionInput {
+                title: "Coffee".to_string(),
+                amount_raw: "4.50".to_string(),
+                kind: TransactionKind::Expense,
+                category: Category::Food,
+                date: "2026-12-08".to_string(),
+                note: "Latte".to_string(),
+            })
+            .unwrap();
+
+        let err = ledger
+            .update_transaction(
+                id,
+                NewTransactionInput {
+                    title: "".to_string(),
+                    amount_raw: "10.00".to_string(),
+                    kind: TransactionKind::Expense,
+                    category: Category::Food,
+                    date: "2026-12-09".to_string(),
+                    note: String::new(),
+                },
+            )
+            .unwrap_err();
+        assert!(err.contains("empty"));
+        assert_eq!(ledger.get_transaction(id).unwrap().title, "Coffee");
+
+        ledger
+            .update_transaction(
+                id,
+                NewTransactionInput {
+                    title: "Brunch".to_string(),
+                    amount_raw: "22.75".to_string(),
+                    kind: TransactionKind::Expense,
+                    category: Category::Food,
+                    date: "2026-12-09".to_string(),
+                    note: "With friends".to_string(),
+                },
+            )
+            .unwrap();
+        let updated = ledger.get_transaction(id).unwrap();
+        assert_eq!(updated.title, "Brunch");
+        assert_eq!(updated.amount_minor, 2_275);
+        assert_eq!(updated.date, "2026-12-09");
+        assert!(ledger.update_transaction(999, NewTransactionInput {
+            title: "Ghost".to_string(),
+            amount_raw: "1.00".to_string(),
+            kind: TransactionKind::Expense,
+            category: Category::Other,
+            date: "2026-12-09".to_string(),
+            note: String::new(),
+        }).is_err());
+    }
+
+    #[test]
+    fn today_iso_date_is_valid() {
+        let today = today_iso_date();
+        assert_eq!(validate_iso_date(&today).unwrap(), today);
+    }
+}
