@@ -281,3 +281,62 @@ export component BudgetBarRow inherits Rectangle {
         clicked => { root.select-category(item.category-index); }
     }
 }
+
+export component TabIconOverview inherits Rectangle {
+    in property <color> tint: Palette.text-muted;
+    width: 18px;
+    height: 18px;
+    background: transparent;
+
+    Rectangle { x: 1px;  y: 1px;  width: 7px; height: 7px; border-radius: 2px; border-width: 1.6px; border-color: root.tint; }
+    Rectangle { x: 10px; y: 1px;  width: 7px; height: 7px; border-radius: 2px; border-width: 1.6px; border-color: root.tint; }
+    Rectangle { x: 1px;  y: 10px; width: 7px; height: 7px; border-radius: 2px; border-width: 1.6px; border-color: root.tint; }
+    Rectangle { x: 10px; y: 10px; width: 7px; height: 7px; border-radius: 2px; border-width: 1.6px; border-color: root.tint; }
+}
+
+export component TabIconActivity inherits Rectangle {
+    in property <color> tint: Palette.text-muted;
+    width: 18px;
+    height: 18px;
+    background: transparent;
+
+    Rectangle { x: 1px; y: 3px;  width: 16px; height: 2px; border-radius: 1px; background: root.tint; }
+    Rectangle { x: 1px; y: 8px;  width: 16px; height: 2px; border-radius: 1px; background: root.tint; }
+    Rectangle { x: 1px; y: 13px; width: 12px; height: 2px; border-radius: 1px; background: root.tint; }
+}
+
+export component TabIconBudgets inherits Rectangle {
+    in property <color> tint: Palette.text-muted;
+    width: 18px;
+    height: 18px;
+    background: transparent;
+
+    Path {
+        width: 18px;
+        height: 18px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.tint;
+        stroke-width: 2px;
+        fill: transparent;
+        commands: "M 21.21 15.89 A 10 10 0 1 1 8 2.83 M 22 12 A 10 10 0 0 0 12 2 V 12 Z";
+    }
+}
+
+export component TabIconSettings inherits Rectangle {
+    in property <color> tint: Palette.text-muted;
+    width: 18px;
+    height: 18px;
+    background: transparent;
+
+    Path {
+        width: 18px;
+        height: 18px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.tint;
+        stroke-width: 2px;
+        fill: transparent;
+        commands: "M 4 21 V 14 M 4 10 V 3 M 12 21 V 12 M 12 8 V 3 M 20 21 V 16 M 20 12 V 3 M 1 14 H 7 M 9 8 H 15 M 17 16 H 23";
+    }
+}

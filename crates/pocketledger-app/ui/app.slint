@@ -7,6 +7,10 @@ import {
     PillButton,
     TxRow,
     BudgetBarRow,
+    TabIconOverview,
+    TabIconActivity,
+    TabIconBudgets,
+    TabIconSettings,
 } from "components.slint";
 
 export { TxItem, CategoryBudgetItem, OptionChip }
@@ -24,6 +28,12 @@ export component MainWindow inherits Window {
     in property <string> period-label: "2026-12";
     in property <length> safe-top: 0px;
     in property <length> safe-bottom: 0px;
+
+    property <length> effective-top: max(root.safe-top, root.safe-area-insets.top);
+    property <length> effective-bottom: max(root.safe-bottom, root.safe-area-insets.bottom);
+    property <length> effective-left: root.safe-area-insets.left;
+    property <length> effective-right: root.safe-area-insets.right;
+    property <length> ime-height: root.virtual-keyboard-size.height;
 
     // Summary metrics
     in property <string> net-balance-text: "$0.00";
@@ -91,16 +101,17 @@ export component MainWindow inherits Window {
 
     VerticalLayout {
         spacing: 0px;
+        padding-bottom: root.ime-height;
 
         // Top App Bar
         Rectangle {
-            height: 60px + root.safe-top;
+            height: 60px + root.effective-top;
             background: Palette.bg-root;
 
             HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 8px + root.safe-top;
+                padding-left: 16px + root.effective-left;
+                padding-right: 16px + root.effective-right;
+                padding-top: 8px + root.effective-top;
                 alignment: space-between;
 
                 VerticalLayout {
@@ -786,34 +797,43 @@ export component MainWindow inherits Window {
 
         // Bottom Mobile Tab Bar
         Rectangle {
-            height: 62px + root.safe-bottom;
+            height: 62px + root.effective-bottom;
             background: Palette.nav-bg;
             border-width: 1px;
             border-color: Palette.border-subtle;
 
             HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                padding-bottom: 4px + root.safe-bottom;
+                padding-left: 8px + root.effective-left;
+                padding-right: 8px + root.effective-right;
+                padding-bottom: 4px + root.effective-bottom;
 
                 for tab[idx] in [
-                    { label: "Overview", icon: "◫" },
-                    { label: "Activity", icon: "☰" },
-                    { label: "Budgets", icon: "◔" },
-                    { label: "Settings", icon: "⚙" },
+                    { label: "Overview" },
+                    { label: "Activity" },
+                    { label: "Budgets" },
+                    { label: "Settings" },
                 ]: Rectangle {
                     horizontal-stretch: 1;
                     background: transparent;
 
                     VerticalLayout {
                         alignment: center;
-                        spacing: 2px;
+                        spacing: 4px;
 
-                        Text {
-                            text: tab.icon;
-                            color: root.active-tab == idx ? Palette.accent-sky : Palette.text-muted;
-                            font-size: 16px;
-                            horizontal-alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            if idx == 0: TabIconOverview {
+                                tint: root.active-tab == 0 ? Palette.accent-sky : Palette.text-muted;
+                            }
+                            if idx == 1: TabIconActivity {
+                                tint: root.active-tab == 1 ? Palette.accent-sky : Palette.text-muted;
+                            }
+                            if idx == 2: TabIconBudgets {
+                                tint: root.active-tab == 2 ? Palette.accent-sky : Palette.text-muted;
+                            }
+                            if idx == 3: TabIconSettings {
+                                tint: root.active-tab == 3 ? Palette.accent-sky : Palette.text-muted;
+                            }
                         }
                         Text {
                             text: tab.label;
@@ -844,9 +864,9 @@ export component MainWindow inherits Window {
         TouchArea { }
 
         Rectangle {
-            x: 14px;
-            y: max(20px, (parent.height - self.height) / 2);
-            width: parent.width - 28px;
+            x: 14px + root.effective-left;
+            y: max(root.effective-top + 12px, (parent.height - root.ime-height - self.height) / 2);
+            width: parent.width - 28px - root.effective-left - root.effective-right;
             height: modal-body.preferred-height;
             border-radius: 20px;
             background: Palette.bg-card;
@@ -872,9 +892,10 @@ export component MainWindow inherits Window {
                         height: 30px;
                         clicked => { root.show-add-modal = false; }
                         Text {
-                            text: "✕";
+                            text: "×";
                             color: Palette.text-secondary;
-                            font-size: 16px;
+                            font-size: 20px;
+                            font-weight: 700;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
