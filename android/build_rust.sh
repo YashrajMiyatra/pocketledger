@@ -13,9 +13,7 @@ fi
 mkdir -p "${JNI_OUT}"
 cargo ndk \
   --manifest-path "${REPO_ROOT}/Cargo.toml" \
-  -P 24 \
+  -P 26 \
   -t arm64-v8a \
-  -t armeabi-v7a \
-  -t x86_64 \
   -o "${JNI_OUT}" \
   build -p pocketledger-app --lib --release

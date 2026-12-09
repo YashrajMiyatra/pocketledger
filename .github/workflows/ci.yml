@@ -43,14 +43,20 @@ jobs:
             "${SDKMGR}" "platforms;android-35" "build-tools;35.0.0"
           fi
           if [[ -n "${ANDROID_NDK_LATEST_HOME:-}" && -d "${ANDROID_NDK_LATEST_HOME}" ]]; then
-            echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
-          elif [[ -n "${SDKMGR}" ]]; then
-            "${SDKMGR}" "ndk;27.2.12479018"
-            echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+            NDK_DIR="${ANDROID_NDK_LATEST_HOME}"
+          else
+            if [[ -n "${SDKMGR}" ]]; then
+              "${SDKMGR}" "ndk;27.2.12479018"
+            fi
+            NDK_DIR="${SDK_ROOT}/ndk/27.2.12479018"
           fi
+          echo "ANDROID_NDK=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "Resolved ANDROID_HOME=${SDK_ROOT} ANDROID_NDK=${NDK_DIR}"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: aarch64-linux-android
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
       - name: Build Rust native libraries for Android
