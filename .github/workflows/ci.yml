@@ -57,10 +57,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
       - name: Build Rust native libraries for Android
-        run: ./android/build_rust.sh
+        run: |
+          set -o pipefail
+          if ! ./android/build_rust.sh 2>&1 | tee /tmp/android_build.log; then
+            ERR=$(tail -n 30 /tmp/android_build.log | tr '\n' ' ' | sed 's/%/%25/g')
+            echo "::error::${ERR}"
+            exit 1
+          fi
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
