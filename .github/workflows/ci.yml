@@ -34,26 +34,43 @@ jobs:
           java-version: "17"
       - name: Configure Android SDK 35 and NDK
         run: |
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -d "${SDK_ROOT}" ]]; then
+            echo "::error::ANDROID_HOME directory not found at ${SDK_ROOT}"
+            exit 1
+          fi
           echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
-          SDKMGR="$(command -v sdkmanager || find "${SDK_ROOT}/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1 || true)"
+          SDKMGR="$(command -v sdkmanager || find "${SDK_ROOT}" -maxdepth 4 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
           if [[ -n "${SDKMGR}" ]]; then
-            yes | "${SDKMGR}" --licenses >/dev/null 2>&1 || true
-            "${SDKMGR}" "platforms;android-35" "build-tools;35.0.0"
+            yes | "${SDKMGR}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+            "${SDKMGR}" --sdk_root="${SDK_ROOT}" "platforms;android-35" "build-tools;35.0.0" || true
           fi
+          ANDROID_JAR_PATH="$(find "${SDK_ROOT}/platforms" -maxdepth 2 -name android.jar 2>/dev/null | sort -V | tail -n 1 || true)"
+          D8_JAR_PATH="$(find "${SDK_ROOT}/build-tools" -maxdepth 3 -name d8.jar 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -z "${ANDROID_JAR_PATH}" || -z "${D8_JAR_PATH}" ]]; then
+            echo "::error::Missing android.jar (${ANDROID_JAR_PATH}) or d8.jar (${D8_JAR_PATH}) under ${SDK_ROOT}"
+            ls -la "${SDK_ROOT}" "${SDK_ROOT}/platforms" "${SDK_ROOT}/build-tools" 2>&1 || true
+            exit 1
+          fi
+          echo "ANDROID_JAR=${ANDROID_JAR_PATH}" >> "$GITHUB_ENV"
+          echo "ANDROID_D8_JAR=${D8_JAR_PATH}" >> "$GITHUB_ENV"
           if [[ -n "${ANDROID_NDK_LATEST_HOME:-}" && -d "${ANDROID_NDK_LATEST_HOME}" ]]; then
             NDK_DIR="${ANDROID_NDK_LATEST_HOME}"
           else
             if [[ -n "${SDKMGR}" ]]; then
-              "${SDKMGR}" "ndk;27.2.12479018"
+              "${SDKMGR}" --sdk_root="${SDK_ROOT}" "ndk;27.2.12479018"
             fi
-            NDK_DIR="${SDK_ROOT}/ndk/27.2.12479018"
+            NDK_DIR="$(find "${SDK_ROOT}/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [[ -z "${NDK_DIR}" || ! -d "${NDK_DIR}" ]]; then
+            echo "::error::Android NDK directory not found under ${SDK_ROOT}"
+            exit 1
           fi
           echo "ANDROID_NDK=${NDK_DIR}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=${NDK_DIR}" >> "$GITHUB_ENV"
-          echo "Resolved ANDROID_HOME=${SDK_ROOT} ANDROID_NDK=${NDK_DIR}"
+          echo "Resolved SDK=${SDK_ROOT} JAR=${ANDROID_JAR_PATH} D8=${D8_JAR_PATH} NDK=${NDK_DIR}"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
