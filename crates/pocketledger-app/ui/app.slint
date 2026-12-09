@@ -54,6 +54,10 @@ export component MainWindow inherits Window {
     // Activity filters
     in-out property <string> search-query: "";
     in-out property <int> kind-filter: 0; // 0: All, 1: Expense, 2: Income
+    in property <string> activity-summary-text: "";
+
+    // Undo banner
+    in property <string> undo-banner-text: "";
 
     // Budget editor state
     in-out property <int> selected-budget-category: 0;
@@ -62,7 +66,11 @@ export component MainWindow inherits Window {
     in property <string> budget-feedback: "";
     in property <bool> budget-feedback-error: false;
 
-    // Settings state
+    // Settings & User Profiles state
+    in property <string> active-profile-name: "Personal";
+    in property <[OptionChip]> profile-chips;
+    in-out property <string> new-profile-input: "";
+    in property <bool> can-delete-profile: false;
     in property <[OptionChip]> currency-chips;
     in-out property <string> overall-budget-input: "";
     in property <string> settings-feedback: "";
@@ -87,12 +95,18 @@ export component MainWindow inherits Window {
     callback search-changed(string);
     callback kind-filter-changed(int);
     callback delete-transaction(int);
+    callback undo-delete();
+    callback dismiss-undo();
     callback open-add-modal();
     callback open-edit-modal(int);
+    callback toggle-form-kind(bool);
     callback select-form-category(int);
     callback submit-transaction();
     callback select-budget-category(int);
     callback save-category-budget();
+    callback select-profile(int);
+    callback create-profile();
+    callback delete-active-profile();
     callback select-currency(int);
     callback save-overall-budget();
     callback export-csv();
@@ -481,13 +495,27 @@ export component MainWindow inherits Window {
                     padding-bottom: 18px;
                     spacing: 12px;
 
-                    InputBox {
-                        placeholder: "Search title, category, or note...";
-                        text <=> root.search-query;
-                        edited(val) => { root.search-changed(val); }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        InputBox {
+                            horizontal-stretch: 1;
+                            placeholder: "Search title, category, or note...";
+                            text <=> root.search-query;
+                            edited(val) => { root.search-changed(val); }
+                        }
+                        if root.search-query != "": PillButton {
+                            width: 62px;
+                            height: 42px;
+                            label: "Clear";
+                            outlined: true;
+                            clicked => {
+                                root.search-query = "";
+                                root.search-changed("");
+                            }
+                        }
                     }
 
-                    // Search trigger helper (syncs edits immediately)
+                    // Kind filter chips
                     HorizontalLayout {
                         spacing: 8px;
 
@@ -524,13 +552,20 @@ export component MainWindow inherits Window {
                                 root.kind-filter-changed(2);
                             }
                         }
-                        PillButton {
-                            width: 72px;
-                            height: 34px;
-                            label: "Filter";
-                            fill: Palette.bg-card-alt;
-                            label-color: Palette.accent-sky;
-                            clicked => { root.search-changed(root.search-query); }
+                    }
+
+                    if root.activity-summary-text != "": HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: root.activity-summary-text;
+                            color: Palette.text-secondary;
+                            font-size: 11px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "Tap row to edit";
+                            color: Palette.text-muted;
+                            font-size: 11px;
                         }
                     }
 
@@ -648,6 +683,94 @@ export component MainWindow inherits Window {
                     padding-top: 6px;
                     padding-bottom: 18px;
                     spacing: 14px;
+
+                    // User Profiles Card
+                    Rectangle {
+                        vertical-stretch: 0;
+                        border-radius: 16px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text {
+                                    text: "User Profiles";
+                                    color: Palette.text-primary;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "Active: " + root.active-profile-name;
+                                    color: Palette.accent-sky;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Flickable {
+                                height: 38px;
+                                vertical-stretch: 0;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    for chip in root.profile-chips: Rectangle {
+                                        min-width: 84px;
+                                        height: 34px;
+                                        border-radius: 9px;
+                                        background: chip.selected ? Palette.accent-sky : Palette.bg-input;
+                                        border-width: 1px;
+                                        border-color: chip.selected ? Palette.accent-sky : Palette.border-subtle;
+
+                                        HorizontalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            Text {
+                                                text: chip.label;
+                                                color: chip.selected ? #082f49 : Palette.text-primary;
+                                                font-size: 12px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        TouchArea {
+                                            clicked => { root.select-profile(chip.index); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                InputBox {
+                                    horizontal-stretch: 1;
+                                    placeholder: "New profile (e.g. Business)";
+                                    text <=> root.new-profile-input;
+                                }
+                                PillButton {
+                                    width: 68px;
+                                    height: 42px;
+                                    label: "+ Add";
+                                    clicked => { root.create-profile(); }
+                                }
+                                if root.can-delete-profile: PillButton {
+                                    width: 72px;
+                                    height: 42px;
+                                    label: "Remove";
+                                    fill: Palette.accent-rose.with-alpha(0.2);
+                                    label-color: Palette.accent-rose;
+                                    clicked => { root.delete-active-profile(); }
+                                }
+                            }
+                        }
+                    }
 
                     // Currency Selector Card
                     Rectangle {
@@ -795,6 +918,59 @@ export component MainWindow inherits Window {
             }
         }
 
+        // Undo Delete Banner (shown briefly above bottom tab bar)
+        if root.undo-banner-text != "": Rectangle {
+            height: 46px;
+            background: Palette.bg-card-alt;
+            border-width: 1px;
+            border-color: Palette.border-subtle;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 12px;
+                spacing: 10px;
+                alignment: space-between;
+
+                Text {
+                    text: root.undo-banner-text;
+                    color: Palette.text-primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    PillButton {
+                        width: 66px;
+                        height: 30px;
+                        label: "Undo";
+                        fill: Palette.accent-sky;
+                        label-color: #082f49;
+                        clicked => { root.undo-delete(); }
+                    }
+
+                    TouchArea {
+                        width: 26px;
+                        height: 30px;
+                        clicked => { root.dismiss-undo(); }
+                        Text {
+                            text: "×";
+                            color: Palette.text-secondary;
+                            font-size: 18px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
         // Bottom Mobile Tab Bar
         Rectangle {
             height: 62px + root.effective-bottom;
@@ -911,7 +1087,10 @@ export component MainWindow inherits Window {
                         label: "Expense";
                         fill: !root.form-is-income ? Palette.accent-rose : Palette.bg-input;
                         label-color: !root.form-is-income ? #ffffff : Palette.text-secondary;
-                        clicked => { root.form-is-income = false; }
+                        clicked => {
+                            root.form-is-income = false;
+                            root.toggle-form-kind(false);
+                        }
                     }
                     PillButton {
                         horizontal-stretch: 1;
@@ -919,7 +1098,10 @@ export component MainWindow inherits Window {
                         label: "Income";
                         fill: root.form-is-income ? Palette.accent-emerald : Palette.bg-input;
                         label-color: root.form-is-income ? #052e16 : Palette.text-secondary;
-                        clicked => { root.form-is-income = true; }
+                        clicked => {
+                            root.form-is-income = true;
+                            root.toggle-form-kind(true);
+                        }
                     }
                 }
 

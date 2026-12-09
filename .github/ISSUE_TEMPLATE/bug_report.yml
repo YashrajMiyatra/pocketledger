@@ -1,0 +1,36 @@
+name: Bug Report
+description: Report a bug or UI issue in PocketLedger on Android, iOS, or Desktop
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Android
+        - iOS
+        - Linux Desktop
+        - macOS / Windows Desktop
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open PocketLedger
+        2. Tap '...'
+        3. See error / UI glitch
+  - type: input
+    id: version
+    attributes:
+      label: Commit SHA or APK build
+      placeholder: e.g. latest-apk or 2d87fd2

@@ -1,5 +1,6 @@
 pub mod analytics;
 pub mod model;
+pub mod profiles;
 pub mod storage;
 
 pub use analytics::{
@@ -10,7 +11,8 @@ pub use model::{
     default_category_budgets, parse_positive_minor, today_iso_date, validate_iso_date, BudgetRule,
     Category, Currency, LedgerSnapshot, NewTransactionInput, Transaction, TransactionKind,
 };
-pub use storage::{export_csv, load_or_seed, save_atomic, seed_demo_snapshot};
+pub use profiles::{ProfileRegistry, UserProfile};
+pub use storage::{export_csv, load_or_seed, save_atomic, save_json_atomic, seed_demo_snapshot};
 
 #[cfg(test)]
 mod tests {
@@ -198,5 +200,58 @@ mod tests {
     fn today_iso_date_is_valid() {
         let today = today_iso_date();
         assert_eq!(validate_iso_date(&today).unwrap(), today);
+    }
+
+    #[test]
+    fn take_and_restore_transaction_preserves_entry() {
+        let mut ledger = LedgerSnapshot::default();
+        let id = ledger
+            .add_transaction(NewTransactionInput {
+                title: "Book".to_string(),
+                amount_raw: "19.99".to_string(),
+                kind: TransactionKind::Expense,
+                category: Category::Shopping,
+                date: "2026-12-09".to_string(),
+                note: "Rust book".to_string(),
+            })
+            .unwrap();
+        let removed = ledger.take_transaction(id).unwrap();
+        assert!(ledger.get_transaction(id).is_none());
+        ledger.restore_transaction(removed);
+        assert_eq!(ledger.get_transaction(id).unwrap().title, "Book");
+    }
+
+    #[test]
+    fn profile_registry_crud_and_isolation_work() {
+        let dir = unique_temp_dir("profiles");
+        let mut reg = ProfileRegistry::load_or_init(&dir).unwrap();
+        assert_eq!(reg.active_profile().name, "Personal");
+        assert_eq!(
+            reg.active_ledger_path(&dir),
+            dir.join("ledger.json")
+        );
+
+        assert!(reg.add_profile("   ").is_err());
+        assert!(reg.add_profile("personal").is_err());
+
+        let biz_id = reg.add_profile("Business").unwrap();
+        assert_eq!(reg.active_profile().id, biz_id);
+        assert_eq!(
+            reg.active_ledger_path(&dir),
+            dir.join(format!("ledger_profile_{biz_id}.json"))
+        );
+
+        reg.rename_active_profile("Consulting").unwrap();
+        assert_eq!(reg.active_profile().name, "Consulting");
+
+        reg.save(&dir).unwrap();
+        let reloaded = ProfileRegistry::load_or_init(&dir).unwrap();
+        assert_eq!(reloaded, reg);
+
+        reg.delete_profile(&dir, biz_id).unwrap();
+        assert_eq!(reg.active_profile().id, 1);
+        assert!(reg.delete_profile(&dir, 1).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

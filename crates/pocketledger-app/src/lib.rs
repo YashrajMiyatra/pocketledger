@@ -2,8 +2,8 @@ use directories::{ProjectDirs, UserDirs};
 use pocketledger_core::{
     available_months, compute_category_breakdown, compute_summary, export_csv,
     filtered_transactions, load_or_seed, save_atomic, seed_demo_snapshot, today_iso_date,
-    Category, Currency, KindFilter, LedgerSnapshot, NewTransactionInput, Transaction,
-    TransactionKind,
+    Category, Currency, KindFilter, LedgerSnapshot, NewTransactionInput, ProfileRegistry,
+    Transaction, TransactionKind,
 };
 use slint::{Color, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -13,6 +13,8 @@ use std::rc::Rc;
 slint::include_modules!();
 
 struct AppController {
+    data_dir: PathBuf,
+    profiles: ProfileRegistry,
     ledger: LedgerSnapshot,
     storage_path: PathBuf,
     export_path: PathBuf,
@@ -20,14 +22,18 @@ struct AppController {
     period_idx: usize,
     search_query: String,
     kind_filter: KindFilter,
+    last_deleted: Option<Transaction>,
 }
 
 impl AppController {
     fn new(data_dir: PathBuf) -> Result<Self, String> {
-        let storage_path = data_dir.join("ledger.json");
+        let profiles = ProfileRegistry::load_or_init(&data_dir).map_err(|e| e.to_string())?;
+        let storage_path = profiles.active_ledger_path(&data_dir);
         let export_path = default_export_path(&data_dir);
         let ledger = load_or_seed(&storage_path).map_err(|e| e.to_string())?;
         let mut controller = Self {
+            data_dir,
+            profiles,
             ledger,
             storage_path,
             export_path,
@@ -35,9 +41,61 @@ impl AppController {
             period_idx: 0,
             search_query: String::new(),
             kind_filter: KindFilter::All,
+            last_deleted: None,
         };
         controller.rebuild_periods(None);
         Ok(controller)
+    }
+
+    fn reload_active_profile(&mut self) -> Result<(), String> {
+        self.storage_path = self.profiles.active_ledger_path(&self.data_dir);
+        self.ledger = load_or_seed(&self.storage_path).map_err(|e| e.to_string())?;
+        self.last_deleted = None;
+        self.search_query.clear();
+        self.kind_filter = KindFilter::All;
+        self.rebuild_periods(None);
+        Ok(())
+    }
+
+    fn switch_profile(&mut self, id: u64) -> Result<(), String> {
+        self.profiles.switch_profile(id)?;
+        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())?;
+        self.reload_active_profile()
+    }
+
+    fn create_profile(&mut self, name: &str) -> Result<u64, String> {
+        let id = self.profiles.add_profile(name)?;
+        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())?;
+        self.reload_active_profile()?;
+        Ok(id)
+    }
+
+    fn delete_active_profile(&mut self) -> Result<(), String> {
+        let id = self.profiles.active_profile_id;
+        self.profiles.delete_profile(&self.data_dir, id)?;
+        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())?;
+        self.reload_active_profile()
+    }
+
+    fn delete_with_undo(&mut self, id: u64) -> Option<String> {
+        let active = self.current_period().map(str::to_string);
+        let tx = self.ledger.take_transaction(id)?;
+        let title = tx.title.clone();
+        self.last_deleted = Some(tx);
+        let _ = self.persist();
+        self.rebuild_periods(active);
+        Some(title)
+    }
+
+    fn undo_last_delete(&mut self) -> bool {
+        let Some(tx) = self.last_deleted.take() else {
+            return false;
+        };
+        let month = tx.month_key().to_string();
+        self.ledger.restore_transaction(tx);
+        let _ = self.persist();
+        self.rebuild_periods(Some(month));
+        true
     }
 
     fn submit_entry(
@@ -140,6 +198,20 @@ fn build_category_chips(selected_idx: usize) -> ModelRc<OptionChip> {
     ModelRc::new(VecModel::from(chips))
 }
 
+fn build_profile_chips(profiles: &ProfileRegistry) -> ModelRc<OptionChip> {
+    let chips: Vec<OptionChip> = profiles
+        .profiles
+        .iter()
+        .map(|p| OptionChip {
+            index: p.id as i32,
+            label: SharedString::from(p.name.as_str()),
+            selected: p.id == profiles.active_profile_id,
+            accent: Color::from_rgb_u8(56, 189, 248),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(chips))
+}
+
 fn sync_budget_editor(ui: &MainWindow, ctrl: &AppController) {
     let cat = Category::from_index(ui.get_selected_budget_category().max(0) as usize);
     ui.set_selected_budget_category_label(SharedString::from(cat.label()));
@@ -184,8 +256,11 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
         format!("{:.0}% overspent", summary.savings_rate_percent.abs())
     };
     ui.set_savings_rate_text(SharedString::from(savings_text));
+    let active_profile_name = ctrl.profiles.active_profile().name.clone();
+    ui.set_active_profile_name(SharedString::from(active_profile_name.as_str()));
     ui.set_transaction_count_text(SharedString::from(format!(
-        "{} entries · {}",
+        "{} · {} entries · {}",
+        active_profile_name,
         summary.transaction_count,
         ctrl.period_label()
     )));
@@ -206,11 +281,33 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
         ctrl.kind_filter,
         &ctrl.search_query,
     );
+    let filtered_net_minor: i64 = filtered.iter().fold(0i64, |acc, tx| match tx.kind {
+        TransactionKind::Income => acc.saturating_add(tx.amount_minor),
+        TransactionKind::Expense => acc.saturating_sub(tx.amount_minor),
+    });
+    let activity_summary = if filtered.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{} shown · {} net",
+            filtered.len(),
+            cur.format_minor(filtered_net_minor)
+        )
+    };
+    ui.set_activity_summary_text(SharedString::from(activity_summary));
     let filtered_items: Vec<TxItem> = filtered
         .into_iter()
         .map(|tx| map_tx_item(tx, cur))
         .collect();
     ui.set_filtered_transactions(ModelRc::new(VecModel::from(filtered_items)));
+
+    // Undo banner
+    let undo_text = ctrl
+        .last_deleted
+        .as_ref()
+        .map(|tx| format!("Deleted \"{}\"", tx.title))
+        .unwrap_or_default();
+    ui.set_undo_banner_text(SharedString::from(undo_text));
 
     // Category breakdown
     let breakdown = compute_category_breakdown(&ctrl.ledger, period);
@@ -230,7 +327,9 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
         .collect();
     ui.set_category_budgets(ModelRc::new(VecModel::from(budget_items)));
 
-    // Settings & chips
+    // Settings, profiles & chips
+    ui.set_profile_chips(build_profile_chips(&ctrl.profiles));
+    ui.set_can_delete_profile(ctrl.profiles.profiles.len() > 1);
     ui.set_currency_chips(build_currency_chips(cur));
     ui.set_overall_budget_input(SharedString::from(
         cur.format_editable_minor(ctrl.ledger.overall_monthly_budget_minor),
@@ -327,7 +426,7 @@ pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
         });
     }
 
-    // Delete transaction
+    // Delete & Undo transaction
     {
         let ctrl = Rc::clone(&controller);
         let ui_weak = ui.as_weak();
@@ -336,13 +435,33 @@ pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
                 return;
             }
             let mut c = ctrl.borrow_mut();
-            let active = c.current_period().map(str::to_string);
-            if c.ledger.delete_transaction(id as u64) {
-                let _ = c.persist();
-                c.rebuild_periods(active);
+            if c.delete_with_undo(id as u64).is_some() {
                 if let Some(ui) = ui_weak.upgrade() {
                     sync_ui(&ui, &c);
                 }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_undo_delete(move || {
+            let mut c = ctrl.borrow_mut();
+            if c.undo_last_delete() {
+                if let Some(ui) = ui_weak.upgrade() {
+                    sync_ui(&ui, &c);
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_dismiss_undo(move || {
+            let mut c = ctrl.borrow_mut();
+            c.last_deleted = None;
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_ui(&ui, &c);
             }
         });
     }
@@ -392,6 +511,30 @@ pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
             ui.set_form_category_index(cat_idx as i32);
             ui.set_form_category_chips(build_category_chips(cat_idx));
             ui.set_show_add_modal(true);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_form_kind(move |is_income| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            if ui.get_editing_tx_id() >= 0 {
+                return;
+            }
+            let current = Category::from_index(ui.get_form_category_index().max(0) as usize);
+            let next_cat = if is_income && !matches!(current, Category::Salary | Category::Freelance) {
+                Some(Category::Salary)
+            } else if !is_income && matches!(current, Category::Salary | Category::Freelance) {
+                Some(Category::Food)
+            } else {
+                None
+            };
+            if let Some(cat) = next_cat {
+                let idx = cat.index();
+                ui.set_form_category_index(idx as i32);
+                ui.set_form_category_chips(build_category_chips(idx));
+            }
         });
     }
     {
@@ -481,6 +624,95 @@ pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
                 Err(err) => {
                     ui.set_budget_feedback_error(true);
                     ui.set_budget_feedback(SharedString::from(err));
+                }
+            }
+        });
+    }
+
+    // User profile management callbacks
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_select_profile(move |id| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            if id < 0 {
+                return;
+            }
+            let mut c = ctrl.borrow_mut();
+            match c.switch_profile(id as u64) {
+                Ok(()) => {
+                    ui.set_search_query(SharedString::from(""));
+                    ui.set_kind_filter(0);
+                    ui.set_settings_feedback_error(false);
+                    ui.set_settings_feedback(SharedString::from(format!(
+                        "Switched to profile '{}'.",
+                        c.profiles.active_profile().name
+                    )));
+                    sync_ui(&ui, &c);
+                    sync_budget_editor(&ui, &c);
+                }
+                Err(err) => {
+                    ui.set_settings_feedback_error(true);
+                    ui.set_settings_feedback(SharedString::from(err));
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_create_profile(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let name = ui.get_new_profile_input().to_string();
+            let mut c = ctrl.borrow_mut();
+            match c.create_profile(&name) {
+                Ok(_) => {
+                    ui.set_new_profile_input(SharedString::from(""));
+                    ui.set_search_query(SharedString::from(""));
+                    ui.set_kind_filter(0);
+                    ui.set_settings_feedback_error(false);
+                    ui.set_settings_feedback(SharedString::from(format!(
+                        "Created profile '{}'.",
+                        c.profiles.active_profile().name
+                    )));
+                    sync_ui(&ui, &c);
+                    sync_budget_editor(&ui, &c);
+                }
+                Err(err) => {
+                    ui.set_settings_feedback_error(true);
+                    ui.set_settings_feedback(SharedString::from(err));
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_delete_active_profile(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            let removed_name = c.profiles.active_profile().name.clone();
+            match c.delete_active_profile() {
+                Ok(()) => {
+                    ui.set_search_query(SharedString::from(""));
+                    ui.set_kind_filter(0);
+                    ui.set_settings_feedback_error(false);
+                    ui.set_settings_feedback(SharedString::from(format!(
+                        "Removed profile '{}'.",
+                        removed_name
+                    )));
+                    sync_ui(&ui, &c);
+                    sync_budget_editor(&ui, &c);
+                }
+                Err(err) => {
+                    ui.set_settings_feedback_error(true);
+                    ui.set_settings_feedback(SharedString::from(err));
                 }
             }
         });
@@ -687,6 +919,33 @@ mod tests {
         let dir = temp_data_dir("periods");
         let ctrl = AppController::new(dir.clone()).unwrap();
         assert!(ctrl.periods.last().unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn controller_supports_multi_profile_and_undo_delete() {
+        let dir = temp_data_dir("profiles_undo");
+        let mut ctrl = AppController::new(dir.clone()).unwrap();
+        assert_eq!(ctrl.profiles.active_profile().name, "Personal");
+
+        let first_id = ctrl.ledger.transactions[0].id;
+        let first_title = ctrl.ledger.transactions[0].title.clone();
+        assert_eq!(ctrl.delete_with_undo(first_id).unwrap(), first_title);
+        assert!(ctrl.ledger.get_transaction(first_id).is_none());
+        assert!(ctrl.undo_last_delete());
+        assert_eq!(ctrl.ledger.get_transaction(first_id).unwrap().title, first_title);
+
+        let biz_id = ctrl.create_profile("Business").unwrap();
+        assert_eq!(ctrl.profiles.active_profile().id, biz_id);
+        assert!(ctrl.storage_path.ends_with(format!("ledger_profile_{biz_id}.json")));
+
+        ctrl.switch_profile(1).unwrap();
+        assert_eq!(ctrl.profiles.active_profile().name, "Personal");
+
+        ctrl.switch_profile(biz_id).unwrap();
+        ctrl.delete_active_profile().unwrap();
+        assert_eq!(ctrl.profiles.active_profile().id, 1);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
