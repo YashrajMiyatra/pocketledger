@@ -11,13 +11,15 @@ if [[ -f "${HOME}/.cargo/env" ]]; then
   source "${HOME}/.cargo/env"
 fi
 
+export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-16.0}"
+
 PLATFORM="${PLATFORM_NAME:-iphonesimulator}"
-ARCH="${NATIVE_ARCH_ACTUAL:-$(uname -m)}"
+ARCH_LIST="${ARCHS:-${NATIVE_ARCH_ACTUAL:-$(uname -m)}}"
 CONFIG="${CONFIGURATION:-Debug}"
 
 if [[ "${PLATFORM}" == "iphoneos" ]]; then
   RUST_TARGET="aarch64-apple-ios"
-elif [[ "${ARCH}" == "x86_64" ]]; then
+elif [[ "${ARCH_LIST}" == *"x86_64"* && "${ARCH_LIST}" != *"arm64"* ]]; then
   RUST_TARGET="x86_64-apple-ios"
 else
   RUST_TARGET="aarch64-apple-ios-sim"

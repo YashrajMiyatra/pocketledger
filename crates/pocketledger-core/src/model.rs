@@ -1,3 +1,4 @@
+use chrono::{Datelike, Days, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -278,6 +279,50 @@ impl Category {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Recurrence {
+    #[default]
+    None,
+    Weekly,
+    Monthly,
+}
+
+impl Recurrence {
+    pub fn label(self) -> &'static str {
+        match self {
+            Recurrence::None => "One-time",
+            Recurrence::Weekly => "Weekly",
+            Recurrence::Monthly => "Monthly",
+        }
+    }
+
+    pub fn from_index(idx: i32) -> Self {
+        match idx {
+            1 => Recurrence::Weekly,
+            2 => Recurrence::Monthly,
+            _ => Recurrence::None,
+        }
+    }
+
+    pub fn index(self) -> i32 {
+        match self {
+            Recurrence::None => 0,
+            Recurrence::Weekly => 1,
+            Recurrence::Monthly => 2,
+        }
+    }
+
+    pub fn next_date(self, date: &str) -> Option<String> {
+        let parsed = NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d").ok()?;
+        let next = match self {
+            Recurrence::None => return None,
+            Recurrence::Weekly => parsed.checked_add_days(Days::new(7))?,
+            Recurrence::Monthly => parsed.checked_add_months(Months::new(1))?,
+        };
+        Some(next.format("%Y-%m-%d").to_string())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transaction {
     pub id: u64,
@@ -288,6 +333,10 @@ pub struct Transaction {
     /// ISO date string `YYYY-MM-DD`.
     pub date: String,
     pub note: String,
+    #[serde(default)]
+    pub recurrence: Recurrence,
+    #[serde(default)]
+    pub next_due_date: Option<String>,
 }
 
 impl Transaction {
@@ -376,6 +425,87 @@ pub fn today_iso_date() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
+/// Shifts a valid `YYYY-MM-DD` date by `delta_days`, or falls back to today if invalid.
+pub fn shift_iso_date_days(date: &str, delta_days: i64) -> String {
+    let base = NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d")
+        .unwrap_or_else(|_| chrono::Local::now().date_naive());
+    let shifted = if delta_days >= 0 {
+        base.checked_add_days(Days::new(delta_days as u64)).unwrap_or(base)
+    } else {
+        base.checked_sub_days(Days::new(delta_days.unsigned_abs())).unwrap_or(base)
+    };
+    shifted.format("%Y-%m-%d").to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarCell {
+    pub day: u8,
+    pub date_iso: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonthCalendar {
+    pub year: i32,
+    pub month: u32,
+    pub title: String,
+    pub cells: Vec<CalendarCell>,
+}
+
+pub fn step_year_month(year: i32, month: u32, delta_months: i32) -> (i32, u32) {
+    let total = year * 12 + (month as i32 - 1) + delta_months;
+    let clamped = total.clamp(1900 * 12, 2100 * 12 + 11);
+    (clamped / 12, (clamped % 12) as u32 + 1)
+}
+
+/// Builds a 42-cell Monday-first calendar grid for `(year, month)`.
+pub fn build_month_calendar(year: i32, month: u32) -> MonthCalendar {
+    let safe_month = month.clamp(1, 12);
+    let safe_year = year.clamp(1900, 2100);
+    let first = NaiveDate::from_ymd_opt(safe_year, safe_month, 1).unwrap();
+    let leading = first.weekday().num_days_from_monday() as usize;
+    let next_month_first = first.checked_add_months(Months::new(1)).unwrap();
+    let days_in_month = next_month_first.signed_duration_since(first).num_days() as u8;
+
+    let mut cells = Vec::with_capacity(42);
+    for idx in 0..42 {
+        if idx < leading || idx >= leading + days_in_month as usize {
+            cells.push(CalendarCell {
+                day: 0,
+                date_iso: String::new(),
+            });
+        } else {
+            let day = (idx - leading + 1) as u8;
+            cells.push(CalendarCell {
+                day,
+                date_iso: format!("{safe_year:04}-{safe_month:02}-{day:02}"),
+            });
+        }
+    }
+
+    let month_name = match safe_month {
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        12 => "December",
+        _ => "",
+    };
+
+    MonthCalendar {
+        year: safe_year,
+        month: safe_month,
+        title: format!("{month_name} {safe_year}"),
+        cells,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct NewTransactionInput {
     pub title: String,
@@ -384,6 +514,7 @@ pub struct NewTransactionInput {
     pub category: Category,
     pub date: String,
     pub note: String,
+    pub recurrence: Recurrence,
 }
 
 struct ValidatedTransactionFields {
@@ -393,6 +524,8 @@ struct ValidatedTransactionFields {
     category: Category,
     date: String,
     note: String,
+    recurrence: Recurrence,
+    next_due_date: Option<String>,
 }
 
 fn validate_transaction_fields(
@@ -406,6 +539,7 @@ fn validate_transaction_fields(
     let amount_minor = parse_positive_minor(&input.amount_raw, currency)?;
     let date = validate_iso_date(&input.date)?;
     let note = input.note.trim().to_string();
+    let next_due_date = input.recurrence.next_date(&date);
     Ok(ValidatedTransactionFields {
         title,
         amount_minor,
@@ -413,6 +547,8 @@ fn validate_transaction_fields(
         category: input.category,
         date,
         note,
+        recurrence: input.recurrence,
+        next_due_date,
     })
 }
 
@@ -431,6 +567,8 @@ impl LedgerSnapshot {
             category: fields.category,
             date: fields.date,
             note: fields.note,
+            recurrence: fields.recurrence,
+            next_due_date: fields.next_due_date,
         });
         self.sort_transactions_desc();
         Ok(id)
@@ -454,8 +592,58 @@ impl LedgerSnapshot {
         tx.category = fields.category;
         tx.date = fields.date;
         tx.note = fields.note;
+        tx.recurrence = fields.recurrence;
+        tx.next_due_date = fields.next_due_date;
         self.sort_transactions_desc();
         Ok(())
+    }
+
+    /// Materializes due recurring transactions up through `today` (`YYYY-MM-DD`).
+    pub fn materialize_recurring(&mut self, today: &str) -> usize {
+        let Ok(today_date) = NaiveDate::parse_from_str(today.trim(), "%Y-%m-%d") else {
+            return 0;
+        };
+        let mut generated = Vec::new();
+        for tx in &mut self.transactions {
+            if tx.recurrence == Recurrence::None {
+                continue;
+            }
+            let Some(mut due_str) = tx.next_due_date.take() else {
+                continue;
+            };
+            let mut steps = 0usize;
+            while let Ok(due_date) = NaiveDate::parse_from_str(&due_str, "%Y-%m-%d") {
+                if due_date > today_date || steps >= 24 {
+                    tx.next_due_date = Some(due_str);
+                    break;
+                }
+                let new_id = self.next_id;
+                self.next_id += 1;
+                generated.push(Transaction {
+                    id: new_id,
+                    title: tx.title.clone(),
+                    amount_minor: tx.amount_minor,
+                    kind: tx.kind,
+                    category: tx.category,
+                    date: due_str.clone(),
+                    note: tx.note.clone(),
+                    recurrence: tx.recurrence,
+                    next_due_date: None,
+                });
+                steps += 1;
+                match tx.recurrence.next_date(&due_str) {
+                    Some(n) => due_str = n,
+                    None => break,
+                }
+            }
+        }
+
+        let added = generated.len();
+        if added > 0 {
+            self.transactions.extend(generated);
+            self.sort_transactions_desc();
+        }
+        added
     }
 
     pub fn get_transaction(&self, id: u64) -> Option<&Transaction> {

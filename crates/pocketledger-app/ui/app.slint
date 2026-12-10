@@ -3,6 +3,7 @@ import {
     TxItem,
     CategoryBudgetItem,
     OptionChip,
+    CalendarDayCell,
     InputBox,
     PillButton,
     TxRow,
@@ -13,7 +14,7 @@ import {
     TabIconSettings,
 } from "components.slint";
 
-export { TxItem, CategoryBudgetItem, OptionChip }
+export { TxItem, CategoryBudgetItem, OptionChip, CalendarDayCell }
 
 export component MainWindow inherits Window {
     title: "PocketLedger";
@@ -70,12 +71,20 @@ export component MainWindow inherits Window {
     in property <string> active-profile-name: "Personal";
     in property <[OptionChip]> profile-chips;
     in-out property <string> new-profile-input: "";
+    in-out property <string> rename-profile-input: "";
+    in-out property <string> pin-input: "";
+    in property <bool> active-profile-has-pin: false;
     in property <bool> can-delete-profile: false;
     in property <[OptionChip]> currency-chips;
     in-out property <string> overall-budget-input: "";
     in property <string> settings-feedback: "";
     in property <bool> settings-feedback-error: false;
     in property <string> storage-path-text: "";
+
+    // Profile lock screen state
+    in property <bool> is-profile-locked: false;
+    in-out property <string> unlock-pin-input: "";
+    in property <string> unlock-error: "";
 
     // Add / Edit Transaction modal state
     in-out property <bool> show-add-modal: false;
@@ -86,8 +95,14 @@ export component MainWindow inherits Window {
     in-out property <string> form-date: "";
     in-out property <string> form-note: "";
     in-out property <int> form-category-index: 0;
+    in-out property <int> form-recurrence: 0; // 0: One-time, 1: Weekly, 2: Monthly
     in property <[OptionChip]> form-category-chips;
     in property <string> form-error: "";
+
+    // Calendar date picker state
+    in-out property <bool> show-calendar-picker: false;
+    in property <string> calendar-month-title: "December 2026";
+    in property <[CalendarDayCell]> calendar-cells;
 
     // Callbacks to Rust
     callback prev-period();
@@ -101,11 +116,20 @@ export component MainWindow inherits Window {
     callback open-edit-modal(int);
     callback toggle-form-kind(bool);
     callback select-form-category(int);
+    callback toggle-calendar-picker();
+    callback step-calendar-month(int);
+    callback select-calendar-day(string);
+    callback shift-form-date(int);
+    callback set-form-date-today();
     callback submit-transaction();
     callback select-budget-category(int);
     callback save-category-budget();
     callback select-profile(int);
     callback create-profile();
+    callback rename-active-profile();
+    callback set-profile-pin();
+    callback clear-profile-pin();
+    callback unlock-active-profile();
     callback delete-active-profile();
     callback select-currency(int);
     callback save-overall-budget();
@@ -392,6 +416,88 @@ export component MainWindow inherits Window {
                                         border-radius: 5px;
                                         width: parent.width * clamp(root.budget-ratio, 0.0, 1.0);
                                         background: root.over-budget ? Palette.accent-rose : (root.budget-ratio >= 0.8 ? Palette.accent-amber : Palette.accent-sky);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Spending Breakdown Chart Card
+                    if root.category-budgets.length > 0: Rectangle {
+                        vertical-stretch: 0;
+                        border-radius: 16px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text {
+                                    text: "Spending Breakdown";
+                                    color: Palette.text-primary;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: root.total-expense-text;
+                                    color: Palette.text-secondary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                }
+                            }
+
+                            // Proportional multi-segment horizontal bar
+                            Rectangle {
+                                height: 12px;
+                                border-radius: 6px;
+                                background: Palette.bg-input;
+                                clip: true;
+
+                                HorizontalLayout {
+                                    spacing: 1px;
+                                    for cat in root.category-budgets: Rectangle {
+                                        visible: cat.share-ratio > 0.005;
+                                        horizontal-stretch: max(0.0, cat.share-ratio);
+                                        height: parent.height;
+                                        background: cat.accent;
+                                    }
+                                }
+                            }
+
+                            // Compact share legend (top 4 non-zero categories)
+                            VerticalLayout {
+                                spacing: 5px;
+                                for cat[idx] in root.category-budgets: HorizontalLayout {
+                                    visible: idx < 4 && cat.share-ratio > 0.005;
+                                    height: (idx < 4 && cat.share-ratio > 0.005) ? 18px : 0px;
+                                    alignment: space-between;
+
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        Rectangle {
+                                            width: 9px;
+                                            height: 9px;
+                                            y: 4px;
+                                            border-radius: 3px;
+                                            background: cat.accent;
+                                        }
+                                        Text {
+                                            text: cat.label;
+                                            color: Palette.text-secondary;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    Text {
+                                        text: cat.spent-text + " · " + cat.share-percent-text;
+                                        color: Palette.text-primary;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
                                     }
                                 }
                             }
@@ -769,6 +875,48 @@ export component MainWindow inherits Window {
                                     clicked => { root.delete-active-profile(); }
                                 }
                             }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                InputBox {
+                                    horizontal-stretch: 1;
+                                    placeholder: "Rename current profile";
+                                    text <=> root.rename-profile-input;
+                                }
+                                PillButton {
+                                    width: 84px;
+                                    height: 42px;
+                                    label: "Rename";
+                                    outlined: true;
+                                    clicked => { root.rename-active-profile(); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                InputBox {
+                                    horizontal-stretch: 1;
+                                    placeholder: root.active-profile-has-pin ? "New 4-6 digit PIN" : "Protect with 4-6 digit PIN";
+                                    text <=> root.pin-input;
+                                    input-type: InputType.password;
+                                }
+                                PillButton {
+                                    width: 78px;
+                                    height: 42px;
+                                    label: "Set PIN";
+                                    fill: Palette.bg-card-alt;
+                                    label-color: Palette.accent-sky;
+                                    clicked => { root.set-profile-pin(); }
+                                }
+                                if root.active-profile-has-pin: PillButton {
+                                    width: 80px;
+                                    height: 42px;
+                                    label: "Clear PIN";
+                                    fill: Palette.accent-rose.with-alpha(0.2);
+                                    label-color: Palette.accent-rose;
+                                    clicked => { root.clear-profile-pin(); }
+                                }
+                            }
                         }
                     }
 
@@ -1118,10 +1266,112 @@ export component MainWindow inherits Window {
                         text <=> root.form-amount;
                         input-type: InputType.decimal;
                     }
-                    InputBox {
-                        width: 122px;
-                        placeholder: "YYYY-MM-DD";
-                        text <=> root.form-date;
+                    PillButton {
+                        width: 126px;
+                        height: 42px;
+                        label: (root.form-date == "" ? "Pick date" : root.form-date) + " ▾";
+                        fill: root.show-calendar-picker ? Palette.accent-sky : Palette.bg-input;
+                        label-color: root.show-calendar-picker ? #082f49 : Palette.text-primary;
+                        clicked => { root.toggle-calendar-picker(); }
+                    }
+                }
+
+                // Quick date steppers + interactive calendar grid
+                HorizontalLayout {
+                    spacing: 6px;
+                    PillButton {
+                        horizontal-stretch: 1;
+                        height: 28px;
+                        label: "-1 day";
+                        outlined: true;
+                        clicked => { root.shift-form-date(-1); }
+                    }
+                    PillButton {
+                        horizontal-stretch: 1;
+                        height: 28px;
+                        label: "Today";
+                        fill: Palette.bg-card-alt;
+                        label-color: Palette.accent-sky;
+                        clicked => { root.set-form-date-today(); }
+                    }
+                    PillButton {
+                        horizontal-stretch: 1;
+                        height: 28px;
+                        label: "+1 day";
+                        outlined: true;
+                        clicked => { root.shift-form-date(1); }
+                    }
+                }
+
+                if root.show-calendar-picker: Rectangle {
+                    border-radius: 12px;
+                    background: Palette.bg-input;
+                    border-width: 1px;
+                    border-color: Palette.border-subtle;
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            PillButton {
+                                width: 32px;
+                                height: 26px;
+                                label: "‹";
+                                outlined: true;
+                                clicked => { root.step-calendar-month(-1); }
+                            }
+                            Text {
+                                text: root.calendar-month-title;
+                                color: Palette.text-primary;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            PillButton {
+                                width: 32px;
+                                height: 26px;
+                                label: "›";
+                                outlined: true;
+                                clicked => { root.step-calendar-month(1); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            for wd in ["M", "T", "W", "T", "F", "S", "S"]: Text {
+                                horizontal-stretch: 1;
+                                text: wd;
+                                color: Palette.text-muted;
+                                font-size: 10px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                            }
+                        }
+
+                        for row in [0, 1, 2, 3, 4, 5]: HorizontalLayout {
+                            spacing: 2px;
+                            for col in [0, 1, 2, 3, 4, 5, 6]: Rectangle {
+                                property <CalendarDayCell> cell: root.calendar-cells[row * 7 + col];
+                                horizontal-stretch: 1;
+                                height: 24px;
+                                border-radius: 6px;
+                                background: cell.day == 0 ? transparent : (cell.selected ? Palette.accent-sky : (cell.is-today ? Palette.bg-card-alt : transparent));
+
+                                if cell.day > 0: Text {
+                                    text: cell.day;
+                                    color: cell.selected ? #082f49 : Palette.text-primary;
+                                    font-size: 11px;
+                                    font-weight: cell.selected || cell.is-today ? 700 : 500;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+
+                                if cell.day > 0: TouchArea {
+                                    clicked => { root.select-calendar-day(cell.date-iso); }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1161,6 +1411,25 @@ export component MainWindow inherits Window {
                     }
                 }
 
+                Text {
+                    text: "Repeat";
+                    color: Palette.text-secondary;
+                    font-size: 11px;
+                    font-weight: 700;
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    for rec[ridx] in ["One-time", "Weekly", "Monthly"]: PillButton {
+                        horizontal-stretch: 1;
+                        height: 30px;
+                        label: rec;
+                        fill: root.form-recurrence == ridx ? Palette.accent-sky : Palette.bg-input;
+                        label-color: root.form-recurrence == ridx ? #082f49 : Palette.text-secondary;
+                        clicked => { root.form-recurrence = ridx; }
+                    }
+                }
+
                 InputBox {
                     placeholder: "Optional note";
                     text <=> root.form-note;
@@ -1188,6 +1457,108 @@ export component MainWindow inherits Window {
                         fill: Palette.accent-sky;
                         label-color: #082f49;
                         clicked => { root.submit-transaction(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Profile PIN Lock Screen Overlay
+    if root.is-profile-locked: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: Palette.bg-root;
+
+        TouchArea { }
+
+        Rectangle {
+            x: 20px + root.effective-left;
+            y: max(root.effective-top + 24px, (parent.height - root.ime-height - self.height) / 2);
+            width: parent.width - 40px - root.effective-left - root.effective-right;
+            height: lock-body.preferred-height;
+            border-radius: 20px;
+            background: Palette.bg-card;
+            border-width: 1px;
+            border-color: Palette.border-subtle;
+
+            lock-body := VerticalLayout {
+                alignment: start;
+                padding: 20px;
+                spacing: 12px;
+
+                Text {
+                    text: "Profile Locked";
+                    color: Palette.text-primary;
+                    font-size: 20px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: "Enter PIN for \"" + root.active-profile-name + "\"";
+                    color: Palette.text-secondary;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                }
+
+                InputBox {
+                    placeholder: "4-6 digit PIN";
+                    text <=> root.unlock-pin-input;
+                    input-type: InputType.password;
+                }
+
+                if root.unlock-error != "": Text {
+                    text: root.unlock-error;
+                    color: Palette.accent-rose;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+
+                PillButton {
+                    label: "Unlock";
+                    fill: Palette.accent-sky;
+                    label-color: #082f49;
+                    clicked => { root.unlock-active-profile(); }
+                }
+
+                if root.profile-chips.length > 1: Text {
+                    text: "Or switch profile:";
+                    color: Palette.text-muted;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                }
+
+                if root.profile-chips.length > 1: Flickable {
+                    height: 36px;
+                    vertical-stretch: 0;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        for chip in root.profile-chips: Rectangle {
+                            min-width: 80px;
+                            height: 32px;
+                            border-radius: 8px;
+                            background: chip.selected ? Palette.accent-sky : Palette.bg-input;
+                            border-width: 1px;
+                            border-color: chip.selected ? Palette.accent-sky : Palette.border-subtle;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text {
+                                    text: chip.label;
+                                    color: chip.selected ? #082f49 : Palette.text-primary;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            TouchArea {
+                                clicked => { root.select-profile(chip.index); }
+                            }
+                        }
                     }
                 }
             }

@@ -114,16 +114,50 @@ jobs:
           fi
 
   ios-sim-build:
-    runs-on: macos-latest
+    runs-on: macos-15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios-sim
+          targets: aarch64-apple-ios-sim,aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Generate Xcode project and build for iOS Simulator
+      - name: Generate Xcode project and build iOS Simulator + unsigned IPA
         run: |
+          set -o pipefail
           cd ios
           xcodegen generate
-          xcodebuild -project PocketLedger.xcodeproj -scheme PocketLedger -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+          if ! xcodebuild -project PocketLedger.xcodeproj -scheme PocketLedger -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -configuration Debug ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build 2>&1 | tee /tmp/ios_sim.log; then
+            ERR=$(tail -n 30 /tmp/ios_sim.log | tr '\n' ' ' | sed 's/%/%25/g')
+            echo "::error::${ERR}"
+            exit 1
+          fi
+          if ! xcodebuild -project PocketLedger.xcodeproj -scheme PocketLedger -sdk iphoneos -destination 'generic/platform=iOS' -configuration Release ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" SYMROOT="${PWD}/build/xcode" build 2>&1 | tee /tmp/ios_dev.log; then
+            ERR=$(tail -n 30 /tmp/ios_dev.log | tr '\n' ' ' | sed 's/%/%25/g')
+            echo "::error::${ERR}"
+            exit 1
+          fi
+          mkdir -p build/ipa/Payload
+          cp -R build/xcode/Release-iphoneos/PocketLedger.app build/ipa/Payload/PocketLedger.app
+          (cd build/ipa && zip -qry ../PocketLedger-unsigned.ipa Payload)
+      - name: Upload iOS unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketLedger-iOS-IPA
+          path: ios/build/PocketLedger-unsigned.ipa
+      - name: Publish unsigned IPA to GitHub Releases
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk ios/build/PocketLedger-unsigned.ipa --clobber
+          else
+            gh release create latest-apk ios/build/PocketLedger-unsigned.ipa \
+              --title "PocketLedger Mobile Builds (Latest)" \
+              --notes "Download **PocketLedger-debug.apk** (Android) or **PocketLedger-unsigned.ipa** (iOS sideload)." \
+              --latest
+          fi

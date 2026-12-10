@@ -8,8 +8,10 @@ pub use analytics::{
     CategoryBreakdownItem, KindFilter, LedgerSummary,
 };
 pub use model::{
-    default_category_budgets, parse_positive_minor, today_iso_date, validate_iso_date, BudgetRule,
-    Category, Currency, LedgerSnapshot, NewTransactionInput, Transaction, TransactionKind,
+    build_month_calendar, default_category_budgets, parse_positive_minor, shift_iso_date_days,
+    step_year_month, today_iso_date, validate_iso_date, BudgetRule, CalendarCell, Category,
+    Currency, LedgerSnapshot, MonthCalendar, NewTransactionInput, Recurrence, Transaction,
+    TransactionKind,
 };
 pub use profiles::{ProfileRegistry, UserProfile};
 pub use storage::{export_csv, load_or_seed, save_atomic, save_json_atomic, seed_demo_snapshot};
@@ -64,6 +66,7 @@ mod tests {
                 category: Category::Salary,
                 date: "2026-12-01".to_string(),
                 note: "Direct deposit".to_string(),
+                recurrence: Recurrence::None,
             })
             .unwrap();
 
@@ -75,6 +78,7 @@ mod tests {
                 category: Category::Food,
                 date: "2026-12-09".to_string(),
                 note: "Thai food".to_string(),
+                recurrence: Recurrence::None,
             })
             .unwrap();
 
@@ -107,6 +111,7 @@ mod tests {
                 category: Category::Food,
                 date: "2026-12-05".to_string(),
                 note: String::new(),
+                recurrence: Recurrence::None,
             })
             .unwrap();
 
@@ -150,6 +155,7 @@ mod tests {
                 category: Category::Food,
                 date: "2026-12-08".to_string(),
                 note: "Latte".to_string(),
+                recurrence: Recurrence::None,
             })
             .unwrap();
 
@@ -163,6 +169,7 @@ mod tests {
                     category: Category::Food,
                     date: "2026-12-09".to_string(),
                     note: String::new(),
+                    recurrence: Recurrence::None,
                 },
             )
             .unwrap_err();
@@ -179,6 +186,7 @@ mod tests {
                     category: Category::Food,
                     date: "2026-12-09".to_string(),
                     note: "With friends".to_string(),
+                    recurrence: Recurrence::None,
                 },
             )
             .unwrap();
@@ -193,6 +201,7 @@ mod tests {
             category: Category::Other,
             date: "2026-12-09".to_string(),
             note: String::new(),
+            recurrence: Recurrence::None,
         }).is_err());
     }
 
@@ -213,6 +222,7 @@ mod tests {
                 category: Category::Shopping,
                 date: "2026-12-09".to_string(),
                 note: "Rust book".to_string(),
+                recurrence: Recurrence::None,
             })
             .unwrap();
         let removed = ledger.take_transaction(id).unwrap();
@@ -252,6 +262,65 @@ mod tests {
         assert_eq!(reg.active_profile().id, 1);
         assert!(reg.delete_profile(&dir, 1).is_err());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recurring_transactions_materialize_without_duplication() {
+        let mut ledger = LedgerSnapshot::default();
+        ledger
+            .add_transaction(NewTransactionInput {
+                title: "Gym Membership".to_string(),
+                amount_raw: "40.00".to_string(),
+                kind: TransactionKind::Expense,
+                category: Category::Health,
+                date: "2026-10-15".to_string(),
+                note: String::new(),
+                recurrence: Recurrence::Monthly,
+            })
+            .unwrap();
+
+        let created = ledger.materialize_recurring("2026-12-20");
+        assert_eq!(created, 2); // 2026-11-15 and 2026-12-15
+        assert_eq!(ledger.transactions.len(), 3);
+        // Running again on the same date creates 0 duplicates
+        assert_eq!(ledger.materialize_recurring("2026-12-20"), 0);
+    }
+
+    #[test]
+    fn calendar_grid_and_date_shifts_are_accurate() {
+        let cal = build_month_calendar(2026, 12);
+        assert_eq!(cal.title, "December 2026");
+        assert_eq!(cal.cells.len(), 42);
+        // 2026-12-01 is Tuesday -> Monday is padding (0), Tuesday is day 1
+        assert_eq!(cal.cells[0].day, 0);
+        assert_eq!(cal.cells[1].day, 1);
+        assert_eq!(cal.cells[1].date_iso, "2026-12-01");
+        assert_eq!(cal.cells[31].day, 31);
+        assert_eq!(cal.cells[31].date_iso, "2026-12-31");
+
+        assert_eq!(shift_iso_date_days("2026-12-09", 1), "2026-12-10");
+        assert_eq!(shift_iso_date_days("2026-12-01", -1), "2026-11-30");
+        assert_eq!(step_year_month(2026, 12, 1), (2027, 1));
+        assert_eq!(step_year_month(2026, 1, -1), (2025, 12));
+    }
+
+    #[test]
+    fn profile_pin_hashing_and_verification_work() {
+        let dir = unique_temp_dir("pins");
+        let mut reg = ProfileRegistry::load_or_init(&dir).unwrap();
+        assert!(!reg.profile_has_pin(1));
+        assert!(reg.verify_profile_pin(1, ""));
+
+        assert!(reg.set_active_profile_pin("12").is_err());
+        assert!(reg.set_active_profile_pin("abcd").is_err());
+        reg.set_active_profile_pin("2580").unwrap();
+        assert!(reg.profile_has_pin(1));
+        assert!(reg.verify_profile_pin(1, "2580"));
+        assert!(!reg.verify_profile_pin(1, "0000"));
+
+        reg.clear_active_profile_pin();
+        assert!(!reg.profile_has_pin(1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
