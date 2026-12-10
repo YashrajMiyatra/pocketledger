@@ -10,6 +10,7 @@ export struct TxItem {
     amount-text: string,
     is-income: bool,
     note: string,
+    recurrence-label: string,
 }
 
 export struct CategoryBudgetItem {
@@ -21,6 +22,8 @@ export struct CategoryBudgetItem {
     limit-text: string,
     percent-text: string,
     ratio: float,
+    share-ratio: float,
+    share-percent-text: string,
     over-budget: bool,
 }
 
@@ -29,6 +32,13 @@ export struct OptionChip {
     label: string,
     selected: bool,
     accent: color,
+}
+
+export struct CalendarDayCell {
+    day: int,
+    date-iso: string,
+    selected: bool,
+    is-today: bool,
 }
 
 export component InputBox inherits Rectangle {
@@ -155,7 +165,7 @@ export component TxRow inherits Rectangle {
                 }
 
                 Text {
-                    text: item.category-label + " · " + item.date;
+                    text: item.category-label + " · " + item.date + (item.recurrence-label != "" ? " · " + item.recurrence-label : "");
                     color: Palette.text-secondary;
                     font-size: 11px;
                     overflow: elide;

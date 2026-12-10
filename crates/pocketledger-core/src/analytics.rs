@@ -39,6 +39,8 @@ pub struct CategoryBreakdownItem {
     pub spent_minor: i64,
     pub limit_minor: i64,
     pub ratio: f32,
+    /// Fraction of total expenses in the active period (`0.0..=1.0`).
+    pub share_ratio: f32,
     pub over_budget: bool,
 }
 
@@ -151,8 +153,10 @@ pub fn compute_category_breakdown(
 ) -> Vec<CategoryBreakdownItem> {
     let txs = filtered_transactions(snapshot, month_filter, KindFilter::Expense, "");
     let mut spent_by_cat: HashMap<Category, i64> = HashMap::new();
+    let mut total_spent: i64 = 0;
     for tx in txs {
         *spent_by_cat.entry(tx.category).or_insert(0) += tx.amount_minor;
+        total_spent = total_spent.saturating_add(tx.amount_minor);
     }
 
     let limits_by_cat: HashMap<Category, i64> = snapshot
@@ -171,11 +175,17 @@ pub fn compute_category_breakdown(
             } else {
                 0.0
             };
+            let share_ratio = if total_spent > 0 {
+                spent_minor as f32 / total_spent as f32
+            } else {
+                0.0
+            };
             CategoryBreakdownItem {
                 category: cat,
                 spent_minor,
                 limit_minor,
                 ratio,
+                share_ratio,
                 over_budget: limit_minor > 0 && spent_minor > limit_minor,
             }
         })

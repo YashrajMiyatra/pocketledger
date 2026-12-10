@@ -1,4 +1,7 @@
-use crate::model::{default_category_budgets, Category, Currency, LedgerSnapshot, Transaction, TransactionKind};
+use crate::model::{
+    default_category_budgets, Category, Currency, LedgerSnapshot, Recurrence, Transaction,
+    TransactionKind,
+};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -97,6 +100,8 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 category: Category::Salary,
                 date: "2026-12-01".to_string(),
                 note: "Primary paycheck".to_string(),
+                recurrence: Recurrence::Monthly,
+                next_due_date: Some("2027-01-01".to_string()),
             },
             Transaction {
                 id: 2,
@@ -106,6 +111,8 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 category: Category::Housing,
                 date: "2026-12-02".to_string(),
                 note: "December rent".to_string(),
+                recurrence: Recurrence::Monthly,
+                next_due_date: Some("2027-01-02".to_string()),
             },
             Transaction {
                 id: 3,
@@ -115,6 +122,8 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 category: Category::Food,
                 date: "2026-12-04".to_string(),
                 note: "Weekly pantry & produce".to_string(),
+                recurrence: Recurrence::None,
+                next_due_date: None,
             },
             Transaction {
                 id: 4,
@@ -124,6 +133,8 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 category: Category::Transport,
                 date: "2026-12-05".to_string(),
                 note: "Monthly commuter pass".to_string(),
+                recurrence: Recurrence::None,
+                next_due_date: None,
             },
             Transaction {
                 id: 5,
@@ -133,6 +144,8 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 category: Category::Utilities,
                 date: "2026-12-06".to_string(),
                 note: "Auto-pay bills".to_string(),
+                recurrence: Recurrence::None,
+                next_due_date: None,
             },
             Transaction {
                 id: 6,
@@ -142,6 +155,8 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 category: Category::Freelance,
                 date: "2026-12-07".to_string(),
                 note: "Weekend sprint".to_string(),
+                recurrence: Recurrence::None,
+                next_due_date: None,
             },
             Transaction {
                 id: 7,
@@ -151,6 +166,8 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 category: Category::Food,
                 date: "2026-12-08".to_string(),
                 note: "Team lunch".to_string(),
+                recurrence: Recurrence::None,
+                next_due_date: None,
             },
             Transaction {
                 id: 8,
@@ -160,6 +177,8 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 category: Category::Shopping,
                 date: "2026-12-09".to_string(),
                 note: "Daily trainers".to_string(),
+                recurrence: Recurrence::None,
+                next_due_date: None,
             },
             Transaction {
                 id: 9,
@@ -169,6 +188,8 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 category: Category::Salary,
                 date: "2026-11-01".to_string(),
                 note: "November paycheck".to_string(),
+                recurrence: Recurrence::None,
+                next_due_date: None,
             },
             Transaction {
                 id: 10,
@@ -178,6 +199,8 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 category: Category::Housing,
                 date: "2026-11-02".to_string(),
                 note: "November rent".to_string(),
+                recurrence: Recurrence::None,
+                next_due_date: None,
             },
         ],
         category_budgets: default_category_budgets(),

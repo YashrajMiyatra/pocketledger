@@ -1,9 +1,12 @@
+#[cfg(target_os = "android")]
+mod android_share;
+
 use directories::{ProjectDirs, UserDirs};
 use pocketledger_core::{
-    available_months, compute_category_breakdown, compute_summary, export_csv,
-    filtered_transactions, load_or_seed, save_atomic, seed_demo_snapshot, today_iso_date,
-    Category, Currency, KindFilter, LedgerSnapshot, NewTransactionInput, ProfileRegistry,
-    Transaction, TransactionKind,
+    available_months, build_month_calendar, compute_category_breakdown, compute_summary,
+    export_csv, filtered_transactions, load_or_seed, save_atomic, seed_demo_snapshot,
+    shift_iso_date_days, step_year_month, today_iso_date, Category, Currency, KindFilter,
+    LedgerSnapshot, NewTransactionInput, ProfileRegistry, Recurrence, Transaction, TransactionKind,
 };
 use slint::{Color, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -23,6 +26,11 @@ struct AppController {
     search_query: String,
     kind_filter: KindFilter,
     last_deleted: Option<Transaction>,
+    unlocked_profile_id: Option<u64>,
+    cal_year: i32,
+    cal_month: u32,
+    #[cfg(target_os = "android")]
+    android_app: Option<slint::android::AndroidApp>,
 }
 
 impl AppController {
@@ -30,7 +38,11 @@ impl AppController {
         let profiles = ProfileRegistry::load_or_init(&data_dir).map_err(|e| e.to_string())?;
         let storage_path = profiles.active_ledger_path(&data_dir);
         let export_path = default_export_path(&data_dir);
-        let ledger = load_or_seed(&storage_path).map_err(|e| e.to_string())?;
+        let mut ledger = load_or_seed(&storage_path).map_err(|e| e.to_string())?;
+        if ledger.materialize_recurring(&today_iso_date()) > 0 {
+            let _ = save_atomic(&storage_path, &ledger);
+        }
+        let (cal_year, cal_month) = parse_year_month(&today_iso_date());
         let mut controller = Self {
             data_dir,
             profiles,
@@ -42,14 +54,28 @@ impl AppController {
             search_query: String::new(),
             kind_filter: KindFilter::All,
             last_deleted: None,
+            unlocked_profile_id: None,
+            cal_year,
+            cal_month,
+            #[cfg(target_os = "android")]
+            android_app: None,
         };
         controller.rebuild_periods(None);
         Ok(controller)
     }
 
+    fn is_locked(&self) -> bool {
+        let id = self.profiles.active_profile_id;
+        self.profiles.profile_has_pin(id) && self.unlocked_profile_id != Some(id)
+    }
+
     fn reload_active_profile(&mut self) -> Result<(), String> {
         self.storage_path = self.profiles.active_ledger_path(&self.data_dir);
-        self.ledger = load_or_seed(&self.storage_path).map_err(|e| e.to_string())?;
+        let mut ledger = load_or_seed(&self.storage_path).map_err(|e| e.to_string())?;
+        if ledger.materialize_recurring(&today_iso_date()) > 0 {
+            let _ = save_atomic(&self.storage_path, &ledger);
+        }
+        self.ledger = ledger;
         self.last_deleted = None;
         self.search_query.clear();
         self.kind_filter = KindFilter::All;
@@ -66,8 +92,36 @@ impl AppController {
     fn create_profile(&mut self, name: &str) -> Result<u64, String> {
         let id = self.profiles.add_profile(name)?;
         self.profiles.save(&self.data_dir).map_err(|e| e.to_string())?;
+        self.unlocked_profile_id = Some(id);
         self.reload_active_profile()?;
         Ok(id)
+    }
+
+    fn rename_active_profile(&mut self, name: &str) -> Result<(), String> {
+        self.profiles.rename_active_profile(name)?;
+        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())
+    }
+
+    fn set_active_pin(&mut self, pin: &str) -> Result<(), String> {
+        self.profiles.set_active_profile_pin(pin)?;
+        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())?;
+        self.unlocked_profile_id = Some(self.profiles.active_profile_id);
+        Ok(())
+    }
+
+    fn clear_active_pin(&mut self) -> Result<(), String> {
+        self.profiles.clear_active_profile_pin();
+        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())
+    }
+
+    fn unlock_active_profile(&mut self, pin: &str) -> bool {
+        let id = self.profiles.active_profile_id;
+        if self.profiles.verify_profile_pin(id, pin) {
+            self.unlocked_profile_id = Some(id);
+            true
+        } else {
+            false
+        }
     }
 
     fn delete_active_profile(&mut self) -> Result<(), String> {
@@ -110,6 +164,7 @@ impl AppController {
                 self.ledger.add_transaction(input)?;
             }
         }
+        let _ = self.ledger.materialize_recurring(&today_iso_date());
         self.persist()
             .map_err(|err| format!("Save failed: {err}"))?;
         self.rebuild_periods(target_month);
@@ -157,6 +212,11 @@ fn color_from_rgb(rgb: (u8, u8, u8)) -> Color {
 }
 
 fn map_tx_item(tx: &Transaction, currency: Currency) -> TxItem {
+    let rec_label = match tx.recurrence {
+        Recurrence::None => "",
+        Recurrence::Weekly => "Weekly",
+        Recurrence::Monthly => "Monthly",
+    };
     TxItem {
         id: tx.id as i32,
         title: SharedString::from(tx.title.as_str()),
@@ -167,7 +227,47 @@ fn map_tx_item(tx: &Transaction, currency: Currency) -> TxItem {
         amount_text: SharedString::from(currency.format_signed_minor(tx.amount_minor, tx.kind)),
         is_income: tx.kind == TransactionKind::Income,
         note: SharedString::from(tx.note.as_str()),
+        recurrence_label: SharedString::from(rec_label),
     }
+}
+
+fn parse_year_month(date_iso: &str) -> (i32, u32) {
+    let mut parts = date_iso.trim().split('-');
+    let year = parts
+        .next()
+        .and_then(|s| s.parse::<i32>().ok())
+        .filter(|y| (1900..=2100).contains(y));
+    let month = parts
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|m| (1..=12).contains(m));
+    if let (Some(y), Some(m)) = (year, month) {
+        (y, m)
+    } else {
+        let today = today_iso_date();
+        let mut t = today.split('-');
+        let ty = t.next().and_then(|s| s.parse().ok()).unwrap_or(2026);
+        let tm = t.next().and_then(|s| s.parse().ok()).unwrap_or(12);
+        (ty, tm)
+    }
+}
+
+fn sync_calendar(ui: &MainWindow, ctrl: &AppController) {
+    let selected_date = ui.get_form_date().to_string();
+    let today = today_iso_date();
+    let cal = build_month_calendar(ctrl.cal_year, ctrl.cal_month);
+    ui.set_calendar_month_title(SharedString::from(cal.title));
+    let cells: Vec<CalendarDayCell> = cal
+        .cells
+        .into_iter()
+        .map(|cell| CalendarDayCell {
+            day: cell.day as i32,
+            selected: !cell.date_iso.is_empty() && cell.date_iso == selected_date.trim(),
+            is_today: !cell.date_iso.is_empty() && cell.date_iso == today,
+            date_iso: SharedString::from(cell.date_iso),
+        })
+        .collect();
+    ui.set_calendar_cells(ModelRc::new(VecModel::from(cells)));
 }
 
 fn build_currency_chips(active: Currency) -> ModelRc<OptionChip> {
@@ -322,6 +422,8 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
             limit_text: SharedString::from(cur.format_minor(b.limit_minor)),
             percent_text: SharedString::from(format!("{:.0}%", (b.ratio * 100.0).max(0.0))),
             ratio: b.ratio,
+            share_ratio: b.share_ratio,
+            share_percent_text: SharedString::from(format!("{:.0}%", (b.share_ratio * 100.0).max(0.0))),
             over_budget: b.over_budget,
         })
         .collect();
@@ -329,6 +431,9 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
 
     // Settings, profiles & chips
     ui.set_profile_chips(build_profile_chips(&ctrl.profiles));
+    ui.set_rename_profile_input(SharedString::from(active_profile_name.as_str()));
+    ui.set_active_profile_has_pin(ctrl.profiles.profile_has_pin(ctrl.profiles.active_profile_id));
+    ui.set_is_profile_locked(ctrl.is_locked());
     ui.set_can_delete_profile(ctrl.profiles.profiles.len() > 1);
     ui.set_currency_chips(build_currency_chips(cur));
     ui.set_overall_budget_input(SharedString::from(
@@ -356,7 +461,24 @@ fn default_export_path(data_dir: &std::path::Path) -> PathBuf {
 }
 
 pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
-    let controller = Rc::new(RefCell::new(AppController::new(data_dir)?));
+    build_ui_with_android_app(
+        data_dir,
+        #[cfg(target_os = "android")]
+        None,
+    )
+}
+
+fn build_ui_with_android_app(
+    data_dir: PathBuf,
+    #[cfg(target_os = "android")] android_app: Option<slint::android::AndroidApp>,
+) -> Result<MainWindow, String> {
+    #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
+    let mut initial_ctrl = AppController::new(data_dir)?;
+    #[cfg(target_os = "android")]
+    {
+        initial_ctrl.android_app = android_app;
+    }
+    let controller = Rc::new(RefCell::new(initial_ctrl));
     let ui = MainWindow::new().map_err(|e| e.to_string())?;
 
     if cfg!(target_os = "ios") {
@@ -466,20 +588,29 @@ pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
         });
     }
 
-    // Add / Edit Transaction modal
+    // Add / Edit Transaction modal & calendar picker
     {
         let ui_weak = ui.as_weak();
+        let ctrl = Rc::clone(&controller);
         ui.on_open_add_modal(move || {
             if let Some(ui) = ui_weak.upgrade() {
+                let today = today_iso_date();
+                let (y, m) = parse_year_month(&today);
+                let mut c = ctrl.borrow_mut();
+                c.cal_year = y;
+                c.cal_month = m;
                 ui.set_editing_tx_id(-1);
                 ui.set_form_is_income(false);
                 ui.set_form_title(SharedString::from(""));
                 ui.set_form_amount(SharedString::from(""));
-                ui.set_form_date(SharedString::from(today_iso_date()));
+                ui.set_form_date(SharedString::from(today));
                 ui.set_form_note(SharedString::from(""));
                 ui.set_form_error(SharedString::from(""));
+                ui.set_form_recurrence(0);
                 ui.set_form_category_index(Category::Food.index() as i32);
                 ui.set_form_category_chips(build_category_chips(Category::Food.index()));
+                ui.set_show_calendar_picker(false);
+                sync_calendar(&ui, &c);
                 ui.set_show_add_modal(true);
             }
         });
@@ -494,10 +625,13 @@ pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
             let Some(ui) = ui_weak.upgrade() else {
                 return;
             };
-            let c = ctrl.borrow();
-            let Some(tx) = c.ledger.get_transaction(id as u64) else {
+            let mut c = ctrl.borrow_mut();
+            let Some(tx) = c.ledger.get_transaction(id as u64).cloned() else {
                 return;
             };
+            let (y, m) = parse_year_month(&tx.date);
+            c.cal_year = y;
+            c.cal_month = m;
             let cat_idx = tx.category.index();
             ui.set_editing_tx_id(id);
             ui.set_form_is_income(tx.kind == TransactionKind::Income);
@@ -508,9 +642,89 @@ pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
             ui.set_form_date(SharedString::from(tx.date.as_str()));
             ui.set_form_note(SharedString::from(tx.note.as_str()));
             ui.set_form_error(SharedString::from(""));
+            ui.set_form_recurrence(tx.recurrence.index());
             ui.set_form_category_index(cat_idx as i32);
             ui.set_form_category_chips(build_category_chips(cat_idx));
+            ui.set_show_calendar_picker(false);
+            sync_calendar(&ui, &c);
             ui.set_show_add_modal(true);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let ctrl = Rc::clone(&controller);
+        ui.on_toggle_calendar_picker(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let next = !ui.get_show_calendar_picker();
+            if next {
+                let (y, m) = parse_year_month(&ui.get_form_date());
+                let mut c = ctrl.borrow_mut();
+                c.cal_year = y;
+                c.cal_month = m;
+                sync_calendar(&ui, &c);
+            }
+            ui.set_show_calendar_picker(next);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let ctrl = Rc::clone(&controller);
+        ui.on_step_calendar_month(move |delta| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            let (ny, nm) = step_year_month(c.cal_year, c.cal_month, delta);
+            c.cal_year = ny;
+            c.cal_month = nm;
+            sync_calendar(&ui, &c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let ctrl = Rc::clone(&controller);
+        ui.on_select_calendar_day(move |date_iso| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            ui.set_form_date(date_iso);
+            ui.set_show_calendar_picker(false);
+            let c = ctrl.borrow();
+            sync_calendar(&ui, &c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let ctrl = Rc::clone(&controller);
+        ui.on_shift_form_date(move |delta| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let shifted = shift_iso_date_days(&ui.get_form_date(), delta as i64);
+            let (y, m) = parse_year_month(&shifted);
+            ui.set_form_date(SharedString::from(shifted));
+            let mut c = ctrl.borrow_mut();
+            c.cal_year = y;
+            c.cal_month = m;
+            sync_calendar(&ui, &c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let ctrl = Rc::clone(&controller);
+        ui.on_set_form_date_today(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let today = today_iso_date();
+            let (y, m) = parse_year_month(&today);
+            ui.set_form_date(SharedString::from(today));
+            let mut c = ctrl.borrow_mut();
+            c.cal_year = y;
+            c.cal_month = m;
+            sync_calendar(&ui, &c);
         });
     }
     {
@@ -571,6 +785,7 @@ pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
                 category: cat,
                 date: ui.get_form_date().to_string(),
                 note: ui.get_form_note().to_string(),
+                recurrence: Recurrence::from_index(ui.get_form_recurrence()),
             };
 
             let mut c = ctrl.borrow_mut();
@@ -645,6 +860,8 @@ pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
                 Ok(()) => {
                     ui.set_search_query(SharedString::from(""));
                     ui.set_kind_filter(0);
+                    ui.set_unlock_pin_input(SharedString::from(""));
+                    ui.set_unlock_error(SharedString::from(""));
                     ui.set_settings_feedback_error(false);
                     ui.set_settings_feedback(SharedString::from(format!(
                         "Switched to profile '{}'.",
@@ -657,6 +874,97 @@ pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
                     ui.set_settings_feedback_error(true);
                     ui.set_settings_feedback(SharedString::from(err));
                 }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_rename_active_profile(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let new_name = ui.get_rename_profile_input().to_string();
+            let mut c = ctrl.borrow_mut();
+            match c.rename_active_profile(&new_name) {
+                Ok(()) => {
+                    ui.set_settings_feedback_error(false);
+                    ui.set_settings_feedback(SharedString::from(format!(
+                        "Renamed profile to '{}'.",
+                        c.profiles.active_profile().name
+                    )));
+                    sync_ui(&ui, &c);
+                }
+                Err(err) => {
+                    ui.set_settings_feedback_error(true);
+                    ui.set_settings_feedback(SharedString::from(err));
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_set_profile_pin(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let pin = ui.get_pin_input().to_string();
+            let mut c = ctrl.borrow_mut();
+            match c.set_active_pin(&pin) {
+                Ok(()) => {
+                    ui.set_pin_input(SharedString::from(""));
+                    ui.set_settings_feedback_error(false);
+                    ui.set_settings_feedback(SharedString::from(format!(
+                        "PIN lock enabled for '{}'.",
+                        c.profiles.active_profile().name
+                    )));
+                    sync_ui(&ui, &c);
+                }
+                Err(err) => {
+                    ui.set_settings_feedback_error(true);
+                    ui.set_settings_feedback(SharedString::from(err));
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_clear_profile_pin(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            match c.clear_active_pin() {
+                Ok(()) => {
+                    ui.set_pin_input(SharedString::from(""));
+                    ui.set_settings_feedback_error(false);
+                    ui.set_settings_feedback(SharedString::from("Removed PIN lock."));
+                    sync_ui(&ui, &c);
+                }
+                Err(err) => {
+                    ui.set_settings_feedback_error(true);
+                    ui.set_settings_feedback(SharedString::from(err));
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_unlock_active_profile(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let pin = ui.get_unlock_pin_input().to_string();
+            let mut c = ctrl.borrow_mut();
+            if c.unlock_active_profile(&pin) {
+                ui.set_unlock_pin_input(SharedString::from(""));
+                ui.set_unlock_error(SharedString::from(""));
+                sync_ui(&ui, &c);
+            } else {
+                ui.set_unlock_error(SharedString::from("Incorrect PIN. Try again."));
             }
         });
     }
@@ -771,11 +1079,27 @@ pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
             let c = ctrl.borrow();
             match export_csv(&c.export_path, &c.ledger) {
                 Ok(rows) => {
+                    #[cfg(target_os = "android")]
+                    let msg = {
+                        let csv_text = std::fs::read_to_string(&c.export_path).unwrap_or_default();
+                        if let Some(app) = c.android_app.as_ref() {
+                            match android_share::share_and_save_csv(
+                                app,
+                                "pocketledger_export.csv",
+                                &csv_text,
+                            ) {
+                                Ok(status) => format!("Exported {rows} rows. {status}"),
+                                Err(err) => format!("Exported {rows} rows internally ({err})"),
+                            }
+                        } else {
+                            format!("Exported {rows} rows to {}", c.export_path.display())
+                        }
+                    };
+                    #[cfg(not(target_os = "android"))]
+                    let msg = format!("Exported {rows} rows to {}", c.export_path.display());
+
                     ui.set_settings_feedback_error(false);
-                    ui.set_settings_feedback(SharedString::from(format!(
-                        "Exported {rows} rows to {}",
-                        c.export_path.display()
-                    )));
+                    ui.set_settings_feedback(SharedString::from(msg));
                 }
                 Err(err) => {
                     ui.set_settings_feedback_error(true);
@@ -832,8 +1156,10 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
     let data_dir = app
         .internal_data_path()
         .unwrap_or_else(default_data_dir);
-    slint::android::init(app).expect("Failed to initialize Slint Android backend");
-    run_with_data_dir(data_dir).expect("Failed to run PocketLedger on Android");
+    slint::android::init(app.clone()).expect("Failed to initialize Slint Android backend");
+    let ui = build_ui_with_android_app(data_dir, Some(app))
+        .expect("Failed to build PocketLedger UI on Android");
+    ui.run().expect("Failed to run PocketLedger on Android");
 }
 
 #[cfg(target_os = "ios")]
@@ -879,6 +1205,7 @@ mod tests {
                 category: Category::Transport,
                 date: "2027-01-15".to_string(),
                 note: "Conference".to_string(),
+                recurrence: Recurrence::None,
             },
         )
         .unwrap();
@@ -896,6 +1223,7 @@ mod tests {
                 category: Category::Transport,
                 date: "2027-01-15".to_string(),
                 note: "Switched to rail".to_string(),
+                recurrence: Recurrence::None,
             },
         )
         .unwrap();
@@ -945,6 +1273,33 @@ mod tests {
         ctrl.switch_profile(biz_id).unwrap();
         ctrl.delete_active_profile().unwrap();
         assert_eq!(ctrl.profiles.active_profile().id, 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn controller_profile_rename_and_pin_lock_flow() {
+        let dir = temp_data_dir("pin_lock");
+        let mut ctrl = AppController::new(dir.clone()).unwrap();
+        assert!(!ctrl.is_locked());
+
+        ctrl.rename_active_profile("Daily Wallet").unwrap();
+        assert_eq!(ctrl.profiles.active_profile().name, "Daily Wallet");
+
+        ctrl.set_active_pin("4321").unwrap();
+        assert!(!ctrl.is_locked()); // setting PIN leaves current session unlocked
+
+        // Reloading from disk requires unlock
+        let mut reloaded = AppController::new(dir.clone()).unwrap();
+        assert!(reloaded.is_locked());
+        assert!(!reloaded.unlock_active_profile("0000"));
+        assert!(reloaded.is_locked());
+        assert!(reloaded.unlock_active_profile("4321"));
+        assert!(!reloaded.is_locked());
+
+        reloaded.clear_active_pin().unwrap();
+        let reloaded_unlocked = AppController::new(dir.clone()).unwrap();
+        assert!(!reloaded_unlocked.is_locked());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

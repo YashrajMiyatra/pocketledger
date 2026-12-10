@@ -31,6 +31,7 @@ slint = { version = "1.19.1", default-features = false, features = [
 fontique = { version = "0.12", features = ["fontconfig-dlopen"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
 slint = { version = "1.19.1", default-features = false, features = [
     "std",
     "compat-1-2",
