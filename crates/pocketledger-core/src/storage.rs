@@ -18,17 +18,22 @@ pub fn load_or_seed(path: &Path) -> io::Result<LedgerSnapshot> {
     Ok(seeded)
 }
 
-/// Atomically writes the ledger JSON to disk via a sibling temp file + rename.
-pub fn save_atomic(path: &Path, snapshot: &LedgerSnapshot) -> io::Result<()> {
+/// Atomically writes any serializable JSON payload to disk via a sibling temp file + rename.
+pub fn save_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let tmp_path = temp_sibling(path);
-    let json = serde_json::to_string_pretty(snapshot)
+    let json = serde_json::to_string_pretty(value)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     fs::write(&tmp_path, json)?;
     fs::rename(&tmp_path, path)?;
     Ok(())
+}
+
+/// Atomically writes the ledger JSON to disk via a sibling temp file + rename.
+pub fn save_atomic(path: &Path, snapshot: &LedgerSnapshot) -> io::Result<()> {
+    save_json_atomic(path, snapshot)
 }
 
 fn temp_sibling(path: &Path) -> PathBuf {

@@ -1,0 +1,19 @@
+name: Feature Request
+description: Suggest a new feature or UI improvement for PocketLedger
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature summary
+      description: Explain what you want PocketLedger to do and why it helps.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: |
+        - [ ] Behavior works on mobile & desktop
+        - [ ] Unit tests added in pocketledger-core / pocketledger-app

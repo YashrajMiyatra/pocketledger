@@ -463,9 +463,22 @@ impl LedgerSnapshot {
     }
 
     pub fn delete_transaction(&mut self, id: u64) -> bool {
-        let before = self.transactions.len();
-        self.transactions.retain(|tx| tx.id != id);
-        self.transactions.len() != before
+        self.take_transaction(id).is_some()
+    }
+
+    pub fn take_transaction(&mut self, id: u64) -> Option<Transaction> {
+        let pos = self.transactions.iter().position(|tx| tx.id == id)?;
+        Some(self.transactions.remove(pos))
+    }
+
+    pub fn restore_transaction(&mut self, tx: Transaction) {
+        if self.transactions.iter().all(|existing| existing.id != tx.id) {
+            if tx.id >= self.next_id {
+                self.next_id = tx.id + 1;
+            }
+            self.transactions.push(tx);
+            self.sort_transactions_desc();
+        }
     }
 
     pub fn set_category_budget(&mut self, category: Category, limit_raw: &str) -> Result<(), String> {
