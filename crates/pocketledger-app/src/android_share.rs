@@ -1,4 +1,6 @@
-use jni::objects::{JClassLoader, JString};
+#![allow(deprecated)]
+
+use jni::objects::{JClassLoader, JString, LoaderContext};
 use jni::{bind_java_type, JavaVM};
 use slint::android::AndroidApp;
 
@@ -28,15 +30,14 @@ pub fn share_and_save_csv(
     csv_content: &str,
 ) -> Result<String, String> {
     let jvm = JavaVM::singleton()
-        .or_else(|_| Ok::<JavaVM, jni::errors::Error>(unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) }))
-        .map_err(|e| e.to_string())?;
+        .unwrap_or_else(|_| unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) });
 
-    jvm.attach_current_thread(|env| {
+    jvm.attach_current_thread(|env| -> Result<String, jni::errors::Error> {
         let activity_ptr = app.activity_as_ptr().cast();
         let activity =
             unsafe { env.as_cast_raw::<jni::refs::Global<AndroidActivity>>(&activity_ptr)? };
         let loader = activity.get_class_loader(env)?;
-        let loader_ctx = jni::objects::LoaderContext::Loader(&loader);
+        let loader_ctx = LoaderContext::Loader(&loader);
         let _ = ExportHelperAPI::get(env, &loader_ctx)?;
         let j_name = JString::new(env, file_name)?;
         let j_csv = JString::new(env, csv_content)?;
@@ -47,5 +48,5 @@ pub fn share_and_save_csv(
             Ok(result.to_string())
         }
     })
-    .map_err(|e| format!("Android share error: {e}"))
+    .map_err(|e: jni::errors::Error| format!("Android share error: {e}"))
 }
