@@ -20,11 +20,13 @@ PocketLedger helps you track daily income and expenses, monitor monthly spending
 
 ## What It Does
 
-- **Monthly Overview & Savings Rate**: Shows net balance, total income vs. total spending, monthly budget progress bar (remaining or over-budget), savings rate badge, top spending categories, and recent entries for the selected month or all time.
-- **Full Activity Log & Live Filtering**: Search across transaction titles, categories, and notes in real time, filter by `All`, `Expenses`, or `Income`, tap any row to edit it, or remove entries with one tap.
-- **Per-Category Budget Tracking**: Color-coded progress bars for Food & Dining, Housing, Transport, Utilities, Shopping, Health, Entertainment, and Other, with an inline monthly limit editor and amber/rose warning states (`>= 80%` / `> 100%`).
-- **Multi-Currency Integer Accounting**: Supports **USD (`$`)**, **EUR (`€`)**, **GBP (`£`)**, **INR (`₹`)**, and **JPY (`¥`)** using exact integer minor-unit arithmetic (cents/yen) so there are no floating-point rounding errors.
-- **Local-First Atomic Storage & CSV Export**: Persists data atomically (`write temp + rename`) to `ledger.json` on the device and exports RFC-4180 compliant `pocketledger_export.csv` files.
+- **Monthly Overview, Spending Breakdown & 4-Month Trend**: Shows net balance, income vs. spending, overall budget progress, segmented category spending chart, a 4-month cashflow comparison bar chart, top spending categories, and recent entries.
+- **Full Activity Log, Live Search & Undo Delete**: Filter by `All`, `Expenses`, or `Income`, search titles/categories/notes in real time, tap any row to edit, or delete with an in-app **Undo** banner.
+- **Interactive Calendar Picker & Recurring Entries**: Pick dates via `-1 day` / `Today` / `+1 day` or the 6×7 calendar popup, and schedule `One-time`, `Weekly`, or `Monthly` recurring transactions that materialize automatically on due dates.
+- **Per-Category Budgets & Savings Goals**: Track 8 category limits with inline threshold editing and manage long-term **Savings Goals** with progress bars and one-tap deposits.
+- **Multi-Profile Ledgers & PIN Lock**: Create, switch, rename, and delete isolated profiles (`Personal`, `Business`, etc.) protected by an optional salted SHA-256 PIN lock screen.
+- **Multi-Currency Integer Accounting**: Supports **USD (`$`)**, **EUR (`€`)**, **GBP (`£`)**, **INR (`₹`)**, and **JPY (`¥`)** using exact integer minor-unit arithmetic.
+- **Backup, Restore & Native Android Share Sheet**: Persists atomically to JSON, exports RFC-4180 CSV or full JSON backups (directly saving to `Downloads/PocketLedger` and opening Android's Share Sheet), and imports CSV/JSON backups.
 - **Validated Input**: Rejects empty titles, zero/negative amounts, invalid decimal places (e.g. decimals for `JPY`), and invalid calendar dates including leap-year checks (`YYYY-MM-DD`).
 
 ---
@@ -43,12 +45,13 @@ PocketLedger helps you track daily income and expenses, monitor monthly spending
 
 ---
 
-## Get the Android APK
+## Get the Mobile Builds (Android & iOS)
 
 1. Open the [**Releases**](https://github.com/YashrajMiyatra/pocketledger/releases/latest) page in this repository (also listed under **Releases** on the right sidebar).
-2. Download **`PocketLedger-debug.apk`** directly onto your Android phone and tap it to install.
+2. **Android**: Download **`PocketLedger-debug.apk`** directly onto your Android phone and tap it to install.
+3. **iOS**: Download **`PocketLedger-unsigned.ipa`** and sideload it with AltStore, Sideloadly, or Xcode signing on macOS.
 
-*(You can also download it from the **Actions** tab → latest **CI** run → **Artifacts** → **`PocketLedger-Android-APK`**.)*
+*(You can also download **`PocketLedger-Android-APK`** and **`PocketLedger-iOS-IPA`** from the **Actions** tab → latest **CI** run → **Artifacts**.)*
 
 ---
 

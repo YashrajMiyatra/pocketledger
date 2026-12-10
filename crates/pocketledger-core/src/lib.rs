@@ -4,17 +4,20 @@ pub mod profiles;
 pub mod storage;
 
 pub use analytics::{
-    available_months, compute_category_breakdown, compute_summary, filtered_transactions,
-    CategoryBreakdownItem, KindFilter, LedgerSummary,
+    available_months, compute_category_breakdown, compute_monthly_trend, compute_summary,
+    filtered_transactions, CategoryBreakdownItem, KindFilter, LedgerSummary, MonthlyTrendPoint,
 };
 pub use model::{
-    build_month_calendar, default_category_budgets, parse_positive_minor, shift_iso_date_days,
-    step_year_month, today_iso_date, validate_iso_date, BudgetRule, CalendarCell, Category,
-    Currency, LedgerSnapshot, MonthCalendar, NewTransactionInput, Recurrence, Transaction,
-    TransactionKind,
+    build_month_calendar, default_category_budgets, parse_non_negative_minor, parse_positive_minor,
+    shift_iso_date_days, step_year_month, today_iso_date, validate_iso_date, BudgetRule,
+    CalendarCell, Category, Currency, LedgerSnapshot, MonthCalendar, NewTransactionInput,
+    Recurrence, SavingsGoal, Transaction, TransactionKind,
 };
 pub use profiles::{ProfileRegistry, UserProfile};
-pub use storage::{export_csv, load_or_seed, save_atomic, save_json_atomic, seed_demo_snapshot};
+pub use storage::{
+    backup_json_string, export_csv, export_csv_string, import_csv_into_snapshot, load_or_seed,
+    restore_snapshot_json, save_atomic, save_json_atomic, seed_demo_snapshot,
+};
 
 #[cfg(test)]
 mod tests {
@@ -322,5 +325,56 @@ mod tests {
         reg.clear_active_profile_pin();
         assert!(!reg.profile_has_pin(1));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn savings_goals_crud_and_contributions_work() {
+        let mut ledger = LedgerSnapshot::default();
+        let goal_id = ledger
+            .add_savings_goal("Emergency Fund", "1000.00", "250.00", "2027-06-30")
+            .unwrap();
+        assert_eq!(ledger.savings_goals.len(), 1);
+        assert_eq!(ledger.savings_goals[0].target_minor, 100_000);
+        assert_eq!(ledger.savings_goals[0].saved_minor, 25_000);
+
+        ledger.contribute_to_goal(goal_id, 15_000).unwrap();
+        assert_eq!(ledger.savings_goals[0].saved_minor, 40_000);
+        assert!((ledger.savings_goals[0].progress_ratio() - 0.4).abs() < 0.001);
+
+        assert!(ledger.add_savings_goal("", "100.00", "", "").is_err());
+        assert!(ledger.delete_savings_goal(goal_id));
+        assert!(ledger.savings_goals.is_empty());
+    }
+
+    #[test]
+    fn backup_json_roundtrip_and_csv_import_work() {
+        let original = seed_demo_snapshot();
+        let backup = backup_json_string(&original).unwrap();
+        let restored = restore_snapshot_json(&backup).unwrap();
+        assert_eq!(restored.transactions.len(), original.transactions.len());
+        assert_eq!(restored.savings_goals.len(), original.savings_goals.len());
+
+        let csv_payload = export_csv_string(&original);
+        let mut target = LedgerSnapshot::default();
+        let imported = import_csv_into_snapshot(&mut target, &csv_payload).unwrap();
+        assert_eq!(imported, original.transactions.len());
+        assert_eq!(target.transactions.len(), original.transactions.len());
+
+        // Mismatched currency should fail safely without partial writes
+        target.currency = Currency::Jpy;
+        assert!(import_csv_into_snapshot(&mut target, &csv_payload).is_err());
+    }
+
+    #[test]
+    fn monthly_trend_computes_ratios_chronologically() {
+        let ledger = seed_demo_snapshot();
+        let points = compute_monthly_trend(&ledger, Some("2026-12"), 4);
+        assert_eq!(points.len(), 4);
+        assert_eq!(points[0].month_key, "2026-09");
+        assert_eq!(points[2].month_key, "2026-11");
+        assert_eq!(points[3].month_key, "2026-12");
+        assert!(points[3].income_minor > 0);
+        assert!(points[3].expense_minor > 0);
+        assert!(points[3].income_ratio <= 1.0 && points[3].expense_ratio <= 1.0);
     }
 }
