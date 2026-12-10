@@ -3,10 +3,12 @@ mod android_share;
 
 use directories::{ProjectDirs, UserDirs};
 use pocketledger_core::{
-    available_months, build_month_calendar, compute_category_breakdown, compute_summary,
-    export_csv, filtered_transactions, load_or_seed, save_atomic, seed_demo_snapshot,
-    shift_iso_date_days, step_year_month, today_iso_date, Category, Currency, KindFilter,
-    LedgerSnapshot, NewTransactionInput, ProfileRegistry, Recurrence, Transaction, TransactionKind,
+    available_months, backup_json_string, build_month_calendar, compute_category_breakdown,
+    compute_monthly_trend, compute_summary, export_csv, filtered_transactions,
+    import_csv_into_snapshot, load_or_seed, restore_snapshot_json, save_atomic,
+    seed_demo_snapshot, shift_iso_date_days, step_year_month, today_iso_date, Category, Currency,
+    KindFilter, LedgerSnapshot, NewTransactionInput, ProfileRegistry, Recurrence, Transaction,
+    TransactionKind,
 };
 use slint::{Color, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -429,6 +431,48 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
         .collect();
     ui.set_category_budgets(ModelRc::new(VecModel::from(budget_items)));
 
+    // 4-month cashflow trend
+    let trend_points = compute_monthly_trend(&ctrl.ledger, period, 4);
+    let trend_items: Vec<TrendMonthItem> = trend_points
+        .into_iter()
+        .map(|pt| {
+            let net_minor = pt.income_minor.saturating_sub(pt.expense_minor);
+            TrendMonthItem {
+                label: SharedString::from(pt.label),
+                income_text: SharedString::from(cur.format_minor(pt.income_minor)),
+                expense_text: SharedString::from(cur.format_minor(pt.expense_minor)),
+                net_text: SharedString::from(cur.format_minor(net_minor)),
+                income_ratio: pt.income_ratio,
+                expense_ratio: pt.expense_ratio,
+                positive_net: net_minor >= 0,
+            }
+        })
+        .collect();
+    ui.set_trend_months(ModelRc::new(VecModel::from(trend_items)));
+
+    // Savings goals
+    let goal_step = goal_deposit_step_minor(cur);
+    ui.set_goal_step_label(SharedString::from(format!("+{}", cur.format_minor(goal_step))));
+    let goal_items: Vec<SavingsGoalItem> = ctrl
+        .ledger
+        .savings_goals
+        .iter()
+        .map(|g| {
+            let ratio = g.progress_ratio();
+            SavingsGoalItem {
+                id: g.id as i32,
+                name: SharedString::from(g.name.as_str()),
+                saved_text: SharedString::from(cur.format_minor(g.saved_minor)),
+                target_text: SharedString::from(cur.format_minor(g.target_minor)),
+                percent_text: SharedString::from(format!("{:.0}%", (ratio * 100.0).max(0.0))),
+                target_date: SharedString::from(g.target_date.as_str()),
+                ratio,
+                completed: g.saved_minor >= g.target_minor && g.target_minor > 0,
+            }
+        })
+        .collect();
+    ui.set_savings_goals(ModelRc::new(VecModel::from(goal_items)));
+
     // Settings, profiles & chips
     ui.set_profile_chips(build_profile_chips(&ctrl.profiles));
     ui.set_rename_profile_input(SharedString::from(active_profile_name.as_str()));
@@ -450,6 +494,11 @@ pub fn default_data_dir() -> PathBuf {
     }
 }
 
+fn goal_deposit_step_minor(_currency: Currency) -> i64 {
+    // 5,000 minor units = $50.00 (2-decimal currencies) or ¥5,000 (0-decimal JPY)
+    5_000
+}
+
 fn default_export_path(data_dir: &std::path::Path) -> PathBuf {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(user_dirs) = UserDirs::new() {
@@ -458,6 +507,24 @@ fn default_export_path(data_dir: &std::path::Path) -> PathBuf {
         }
     }
     data_dir.join("pocketledger_export.csv")
+}
+
+fn share_exported_payload(
+    _ctrl: &AppController,
+    local_path: &std::path::Path,
+    _file_name: &str,
+    _mime_type: &str,
+    _payload: &str,
+    prefix: &str,
+) -> String {
+    #[cfg(target_os = "android")]
+    if let Some(app) = _ctrl.android_app.as_ref() {
+        return match android_share::share_and_save_file(app, _file_name, _mime_type, _payload) {
+            Ok(status) => format!("{prefix}. {status}"),
+            Err(err) => format!("{prefix} internally ({err})"),
+        };
+    }
+    format!("{prefix} to {}", local_path.display())
 }
 
 pub fn build_ui(data_dir: PathBuf) -> Result<MainWindow, String> {
@@ -1079,25 +1146,15 @@ fn build_ui_with_android_app(
             let c = ctrl.borrow();
             match export_csv(&c.export_path, &c.ledger) {
                 Ok(rows) => {
-                    #[cfg(target_os = "android")]
-                    let msg = {
-                        let csv_text = std::fs::read_to_string(&c.export_path).unwrap_or_default();
-                        if let Some(app) = c.android_app.as_ref() {
-                            match android_share::share_and_save_csv(
-                                app,
-                                "pocketledger_export.csv",
-                                &csv_text,
-                            ) {
-                                Ok(status) => format!("Exported {rows} rows. {status}"),
-                                Err(err) => format!("Exported {rows} rows internally ({err})"),
-                            }
-                        } else {
-                            format!("Exported {rows} rows to {}", c.export_path.display())
-                        }
-                    };
-                    #[cfg(not(target_os = "android"))]
-                    let msg = format!("Exported {rows} rows to {}", c.export_path.display());
-
+                    let csv_text = std::fs::read_to_string(&c.export_path).unwrap_or_default();
+                    let msg = share_exported_payload(
+                        &c,
+                        &c.export_path,
+                        "pocketledger_export.csv",
+                        "text/csv",
+                        &csv_text,
+                        &format!("Exported {rows} rows"),
+                    );
                     ui.set_settings_feedback_error(false);
                     ui.set_settings_feedback(SharedString::from(msg));
                 }
@@ -1105,6 +1162,179 @@ fn build_ui_with_android_app(
                     ui.set_settings_feedback_error(true);
                     ui.set_settings_feedback(SharedString::from(format!("Export failed: {err}")));
                 }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_export_backup_json(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let c = ctrl.borrow();
+            let backup_path = c.data_dir.join("pocketledger_backup.json");
+            match backup_json_string(&c.ledger).and_then(|json| {
+                std::fs::write(&backup_path, &json)?;
+                Ok(json)
+            }) {
+                Ok(json) => {
+                    let msg = share_exported_payload(
+                        &c,
+                        &backup_path,
+                        "pocketledger_backup.json",
+                        "application/json",
+                        &json,
+                        "Saved JSON backup",
+                    );
+                    ui.set_settings_feedback_error(false);
+                    ui.set_settings_feedback(SharedString::from(msg));
+                }
+                Err(err) => {
+                    ui.set_settings_feedback_error(true);
+                    ui.set_settings_feedback(SharedString::from(format!("Backup failed: {err}")));
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_restore_backup_json(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            let backup_path = c.data_dir.join("pocketledger_backup.json");
+            let result = std::fs::read_to_string(&backup_path)
+                .map_err(|e| format!("Could not read {}: {e}", backup_path.display()))
+                .and_then(|json| restore_snapshot_json(&json));
+            match result {
+                Ok(restored) => {
+                    let tx_count = restored.transactions.len();
+                    let goal_count = restored.savings_goals.len();
+                    c.ledger = restored;
+                    let _ = c.persist();
+                    c.rebuild_periods(None);
+                    ui.set_settings_feedback_error(false);
+                    ui.set_settings_feedback(SharedString::from(format!(
+                        "Restored {tx_count} entries and {goal_count} goals."
+                    )));
+                    sync_ui(&ui, &c);
+                    sync_budget_editor(&ui, &c);
+                }
+                Err(err) => {
+                    ui.set_settings_feedback_error(true);
+                    ui.set_settings_feedback(SharedString::from(err));
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_import_csv(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            let import_path = c.data_dir.join("pocketledger_import.csv");
+            let csv_path = if import_path.exists() {
+                import_path
+            } else {
+                c.export_path.clone()
+            };
+            let result = std::fs::read_to_string(&csv_path)
+                .map_err(|e| format!("Could not read {}: {e}", csv_path.display()))
+                .and_then(|csv_text| import_csv_into_snapshot(&mut c.ledger, &csv_text));
+            match result {
+                Ok(added) => {
+                    let _ = c.persist();
+                    c.rebuild_periods(None);
+                    ui.set_settings_feedback_error(false);
+                    ui.set_settings_feedback(SharedString::from(format!(
+                        "Imported {added} transactions from {}.",
+                        csv_path.file_name().and_then(|n| n.to_str()).unwrap_or("CSV")
+                    )));
+                    sync_ui(&ui, &c);
+                }
+                Err(err) => {
+                    ui.set_settings_feedback_error(true);
+                    ui.set_settings_feedback(SharedString::from(err));
+                }
+            }
+        });
+    }
+    // Savings goals callbacks
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_add_savings_goal(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let name = ui.get_goal_name_input().to_string();
+            let target = ui.get_goal_target_input().to_string();
+            let saved = ui.get_goal_saved_input().to_string();
+            let date = ui.get_goal_date_input().to_string();
+            let mut c = ctrl.borrow_mut();
+            match c.ledger.add_savings_goal(&name, &target, &saved, &date) {
+                Ok(_) => {
+                    let _ = c.persist();
+                    ui.set_goal_name_input(SharedString::from(""));
+                    ui.set_goal_target_input(SharedString::from(""));
+                    ui.set_goal_saved_input(SharedString::from(""));
+                    ui.set_goal_date_input(SharedString::from(""));
+                    ui.set_goal_feedback_error(false);
+                    ui.set_goal_feedback(SharedString::from("Added savings goal."));
+                    sync_ui(&ui, &c);
+                }
+                Err(err) => {
+                    ui.set_goal_feedback_error(true);
+                    ui.set_goal_feedback(SharedString::from(err));
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_deposit_savings_goal(move |id| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            if id < 0 {
+                return;
+            }
+            let mut c = ctrl.borrow_mut();
+            let step = goal_deposit_step_minor(c.ledger.currency);
+            if c.ledger.contribute_to_goal(id as u64, step).is_ok() {
+                let _ = c.persist();
+                ui.set_goal_feedback_error(false);
+                ui.set_goal_feedback(SharedString::from(format!(
+                    "Added {} toward goal.",
+                    c.ledger.currency.format_minor(step)
+                )));
+                sync_ui(&ui, &c);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_delete_savings_goal(move |id| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            if id < 0 {
+                return;
+            }
+            let mut c = ctrl.borrow_mut();
+            if c.ledger.delete_savings_goal(id as u64) {
+                let _ = c.persist();
+                ui.set_goal_feedback_error(false);
+                ui.set_goal_feedback(SharedString::from("Removed savings goal."));
+                sync_ui(&ui, &c);
             }
         });
     }
@@ -1300,6 +1530,29 @@ mod tests {
         reloaded.clear_active_pin().unwrap();
         let reloaded_unlocked = AppController::new(dir.clone()).unwrap();
         assert!(!reloaded_unlocked.is_locked());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn controller_saves_goals_and_restores_backup_json() {
+        let dir = temp_data_dir("goals_backup");
+        let mut ctrl = AppController::new(dir.clone()).unwrap();
+        let goal_id = ctrl
+            .ledger
+            .add_savings_goal("Laptop", "1500.00", "300.00", "2027-03-01")
+            .unwrap();
+        ctrl.ledger.contribute_to_goal(goal_id, 5_000).unwrap();
+        let json = backup_json_string(&ctrl.ledger).unwrap();
+        let backup_path = dir.join("pocketledger_backup.json");
+        std::fs::write(&backup_path, &json).unwrap();
+
+        ctrl.ledger.transactions.clear();
+        ctrl.ledger.savings_goals.clear();
+        let restored =
+            restore_snapshot_json(&std::fs::read_to_string(&backup_path).unwrap()).unwrap();
+        assert!(!restored.transactions.is_empty());
+        assert!(restored.savings_goals.iter().any(|g| g.name == "Laptop" && g.saved_minor == 35_000));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,4 +1,4 @@
-use crate::model::{Category, LedgerSnapshot, Transaction, TransactionKind};
+use crate::model::{step_year_month, Category, LedgerSnapshot, Transaction, TransactionKind};
 use std::collections::{BTreeSet, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,4 +197,94 @@ pub fn compute_category_breakdown(
             .then_with(|| b.limit_minor.cmp(&a.limit_minor))
     });
     items
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MonthlyTrendPoint {
+    pub month_key: String,
+    pub label: String,
+    pub income_minor: i64,
+    pub expense_minor: i64,
+    pub income_ratio: f32,
+    pub expense_ratio: f32,
+}
+
+fn short_month_label(month: u32) -> &'static str {
+    match month {
+        1 => "Jan",
+        2 => "Feb",
+        3 => "Mar",
+        4 => "Apr",
+        5 => "May",
+        6 => "Jun",
+        7 => "Jul",
+        8 => "Aug",
+        9 => "Sep",
+        10 => "Oct",
+        11 => "Nov",
+        _ => "Dec",
+    }
+}
+
+fn parse_year_month(key: &str) -> Option<(i32, u32)> {
+    let bytes = key.trim().as_bytes();
+    if bytes.len() != 7 || bytes[4] != b'-' {
+        return None;
+    }
+    let y = key[0..4].parse::<i32>().ok()?;
+    let m = key[5..7].parse::<u32>().ok()?;
+    (1900..=2100).contains(&y).then_some(())?;
+    (1..=12).contains(&m).then_some((y, m))
+}
+
+/// Computes chronological monthly cashflow bars ending at `anchor_period` (or latest month).
+pub fn compute_monthly_trend(
+    snapshot: &LedgerSnapshot,
+    anchor_period: Option<&str>,
+    count: usize,
+) -> Vec<MonthlyTrendPoint> {
+    let count = count.clamp(1, 12);
+    let anchor = anchor_period
+        .and_then(parse_year_month)
+        .or_else(|| {
+            snapshot
+                .transactions
+                .iter()
+                .filter_map(|t| parse_year_month(t.month_key()))
+                .max()
+        })
+        .unwrap_or((2026, 12));
+
+    let mut totals_by_month: HashMap<String, (i64, i64)> = HashMap::new();
+    for tx in &snapshot.transactions {
+        let entry = totals_by_month
+            .entry(tx.month_key().to_string())
+            .or_insert((0, 0));
+        match tx.kind {
+            TransactionKind::Income => entry.0 = entry.0.saturating_add(tx.amount_minor),
+            TransactionKind::Expense => entry.1 = entry.1.saturating_add(tx.amount_minor),
+        }
+    }
+
+    let mut buckets = Vec::with_capacity(count);
+    let mut peak: i64 = 1;
+    for offset in (0..count as i32).rev() {
+        let (y, m) = step_year_month(anchor.0, anchor.1, -offset);
+        let key = format!("{y:04}-{m:02}");
+        let (income_minor, expense_minor) = totals_by_month.get(&key).copied().unwrap_or((0, 0));
+        peak = peak.max(income_minor).max(expense_minor);
+        buckets.push((key, short_month_label(m).to_string(), income_minor, expense_minor));
+    }
+
+    buckets
+        .into_iter()
+        .map(|(month_key, label, income_minor, expense_minor)| MonthlyTrendPoint {
+            month_key,
+            label,
+            income_minor,
+            expense_minor,
+            income_ratio: income_minor as f32 / peak as f32,
+            expense_ratio: expense_minor as f32 / peak as f32,
+        })
+        .collect()
 }

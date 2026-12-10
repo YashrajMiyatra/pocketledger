@@ -11,7 +11,7 @@ jobs:
   linux-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -27,8 +27,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -85,7 +85,7 @@ jobs:
             echo "::error::${ERR}"
             exit 1
           fi
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.10.2"
       - name: Build Debug APK
@@ -95,7 +95,7 @@ jobs:
       - name: Prepare PocketLedger-debug.apk
         run: cp android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/PocketLedger-debug.apk
       - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PocketLedger-Android-APK
           path: android/app/build/outputs/apk/debug/PocketLedger-debug.apk
@@ -108,8 +108,8 @@ jobs:
             gh release upload latest-apk android/app/build/outputs/apk/debug/PocketLedger-debug.apk --clobber
           else
             gh release create latest-apk android/app/build/outputs/apk/debug/PocketLedger-debug.apk \
-              --title "PocketLedger Android APK (Latest)" \
-              --notes "Download **PocketLedger-debug.apk** below and tap it on your Android device to install." \
+              --title "PocketLedger Mobile Builds (Latest)" \
+              --notes "Download **PocketLedger-debug.apk** (Android) or **PocketLedger-unsigned.ipa** (iOS sideload)." \
               --latest
           fi
 
@@ -118,7 +118,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios-sim,aarch64-apple-ios
@@ -144,7 +144,7 @@ jobs:
           cp -R build/xcode/Release-iphoneos/PocketLedger.app build/ipa/Payload/PocketLedger.app
           (cd build/ipa && zip -qry ../PocketLedger-unsigned.ipa Payload)
       - name: Upload iOS unsigned IPA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PocketLedger-iOS-IPA
           path: ios/build/PocketLedger-unsigned.ipa

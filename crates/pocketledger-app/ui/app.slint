@@ -4,6 +4,8 @@ import {
     CategoryBudgetItem,
     OptionChip,
     CalendarDayCell,
+    TrendMonthItem,
+    SavingsGoalItem,
     InputBox,
     PillButton,
     TxRow,
@@ -14,7 +16,7 @@ import {
     TabIconSettings,
 } from "components.slint";
 
-export { TxItem, CategoryBudgetItem, OptionChip, CalendarDayCell }
+export { TxItem, CategoryBudgetItem, OptionChip, CalendarDayCell, TrendMonthItem, SavingsGoalItem }
 
 export component MainWindow inherits Window {
     title: "PocketLedger";
@@ -51,6 +53,8 @@ export component MainWindow inherits Window {
     in property <[TxItem]> recent-transactions;
     in property <[TxItem]> filtered-transactions;
     in property <[CategoryBudgetItem]> category-budgets;
+    in property <[TrendMonthItem]> trend-months;
+    in property <[SavingsGoalItem]> savings-goals;
 
     // Activity filters
     in-out property <string> search-query: "";
@@ -60,12 +64,19 @@ export component MainWindow inherits Window {
     // Undo banner
     in property <string> undo-banner-text: "";
 
-    // Budget editor state
+    // Budget & Savings Goals editor state
     in-out property <int> selected-budget-category: 0;
     in property <string> selected-budget-category-label: "Food & Dining";
     in-out property <string> budget-limit-input: "";
     in property <string> budget-feedback: "";
     in property <bool> budget-feedback-error: false;
+    in-out property <string> goal-name-input: "";
+    in-out property <string> goal-target-input: "";
+    in-out property <string> goal-saved-input: "";
+    in-out property <string> goal-date-input: "";
+    in property <string> goal-step-label: "+$50";
+    in property <string> goal-feedback: "";
+    in property <bool> goal-feedback-error: false;
 
     // Settings & User Profiles state
     in property <string> active-profile-name: "Personal";
@@ -124,6 +135,9 @@ export component MainWindow inherits Window {
     callback submit-transaction();
     callback select-budget-category(int);
     callback save-category-budget();
+    callback add-savings-goal();
+    callback deposit-savings-goal(int);
+    callback delete-savings-goal(int);
     callback select-profile(int);
     callback create-profile();
     callback rename-active-profile();
@@ -134,6 +148,9 @@ export component MainWindow inherits Window {
     callback select-currency(int);
     callback save-overall-budget();
     callback export-csv();
+    callback export-backup-json();
+    callback restore-backup-json();
+    callback import-csv();
     callback reset-demo-data();
     callback clear-all-data();
 
@@ -504,6 +521,109 @@ export component MainWindow inherits Window {
                         }
                     }
 
+                    // 4-Month Cashflow Trend Card
+                    if root.trend-months.length > 0: Rectangle {
+                        border-radius: 16px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text {
+                                    text: "4-Month Cashflow Trend";
+                                    color: Palette.text-primary;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        Rectangle { width: 8px; height: 8px; y: 4px; border-radius: 2px; background: Palette.accent-emerald; }
+                                        Text { text: "In"; color: Palette.text-muted; font-size: 10px; vertical-alignment: center; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        Rectangle { width: 8px; height: 8px; y: 4px; border-radius: 2px; background: Palette.accent-rose; }
+                                        Text { text: "Out"; color: Palette.text-muted; font-size: 10px; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                for m in root.trend-months: VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+
+                                    Rectangle {
+                                        height: 54px;
+                                        border-radius: 8px;
+                                        background: Palette.bg-input;
+
+                                        HorizontalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            padding-top: 6px;
+                                            padding-bottom: 4px;
+                                            spacing: 5px;
+                                            alignment: center;
+
+                                            // Income vertical bar
+                                            Rectangle {
+                                                width: 12px;
+                                                height: 44px;
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: parent.height - self.height;
+                                                    width: parent.width;
+                                                    height: m.income-ratio > 0.01 ? max(4px, parent.height * clamp(m.income-ratio, 0.0, 1.0)) : 2px;
+                                                    border-radius: 3px;
+                                                    background: Palette.accent-emerald;
+                                                }
+                                            }
+
+                                            // Expense vertical bar
+                                            Rectangle {
+                                                width: 12px;
+                                                height: 44px;
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: parent.height - self.height;
+                                                    width: parent.width;
+                                                    height: m.expense-ratio > 0.01 ? max(4px, parent.height * clamp(m.expense-ratio, 0.0, 1.0)) : 2px;
+                                                    border-radius: 3px;
+                                                    background: Palette.accent-rose;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: m.label;
+                                        color: Palette.text-primary;
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                    }
+                                    Text {
+                                        text: m.net-text;
+                                        color: m.positive-net ? Palette.accent-emerald : Palette.accent-rose;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Top Categories Section
                     HorizontalLayout {
                         alignment: space-between;
@@ -773,6 +893,173 @@ export component MainWindow inherits Window {
                             select-category(idx) => { root.select-budget-category(idx); }
                         }
                     }
+
+                    // Savings Goals Section
+                    Text {
+                        text: "Savings Goals";
+                        color: Palette.text-primary;
+                        font-size: 15px;
+                        font-weight: 700;
+                    }
+
+                    // Add Savings Goal Card
+                    Rectangle {
+                        border-radius: 16px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            Text {
+                                text: "New Savings Goal";
+                                color: Palette.text-primary;
+                                font-size: 13px;
+                                font-weight: 700;
+                            }
+
+                            InputBox {
+                                placeholder: "Goal name (e.g. Emergency Fund)";
+                                text <=> root.goal-name-input;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                InputBox {
+                                    horizontal-stretch: 1;
+                                    placeholder: "Target (e.g. 2000)";
+                                    text <=> root.goal-target-input;
+                                    input-type: InputType.decimal;
+                                }
+                                InputBox {
+                                    horizontal-stretch: 1;
+                                    placeholder: "Saved (optional)";
+                                    text <=> root.goal-saved-input;
+                                    input-type: InputType.decimal;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                InputBox {
+                                    horizontal-stretch: 1;
+                                    placeholder: "Target date YYYY-MM-DD (optional)";
+                                    text <=> root.goal-date-input;
+                                }
+                                PillButton {
+                                    width: 96px;
+                                    height: 42px;
+                                    label: "Add Goal";
+                                    fill: Palette.accent-emerald;
+                                    label-color: #052e16;
+                                    clicked => { root.add-savings-goal(); }
+                                }
+                            }
+
+                            if root.goal-feedback != "": Text {
+                                text: root.goal-feedback;
+                                color: root.goal-feedback-error ? Palette.accent-rose : Palette.accent-emerald;
+                                font-size: 12px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if root.savings-goals.length == 0: Rectangle {
+                        height: 60px;
+                        border-radius: 14px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+                        Text {
+                            text: "No savings goals yet. Create one above.";
+                            color: Palette.text-muted;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        for g in root.savings-goals: Rectangle {
+                            border-radius: 14px;
+                            background: Palette.bg-card;
+                            border-width: 1px;
+                            border-color: Palette.border-subtle;
+
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text {
+                                            text: g.name;
+                                            color: Palette.text-primary;
+                                            font-size: 14px;
+                                            font-weight: 700;
+                                        }
+                                        Text {
+                                            text: g.target-date == ""
+                                                ? g.saved-text + " / " + g.target-text
+                                                : g.saved-text + " / " + g.target-text + " · Target " + g.target-date;
+                                            color: Palette.text-secondary;
+                                            font-size: 11px;
+                                        }
+                                    }
+                                    Text {
+                                        text: g.percent-text;
+                                        color: g.completed ? Palette.accent-emerald : Palette.accent-sky;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 8px;
+                                    border-radius: 4px;
+                                    background: Palette.bg-input;
+                                    clip: true;
+
+                                    Rectangle {
+                                        x: 0px;
+                                        y: 0px;
+                                        height: parent.height;
+                                        width: parent.width * clamp(g.ratio, 0.0, 1.0);
+                                        border-radius: 4px;
+                                        background: g.completed ? Palette.accent-emerald : Palette.accent-sky;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    PillButton {
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        label: root.goal-step-label;
+                                        fill: Palette.accent-emerald.with-alpha(0.2);
+                                        label-color: Palette.accent-emerald;
+                                        clicked => { root.deposit-savings-goal(g.id); }
+                                    }
+                                    PillButton {
+                                        width: 84px;
+                                        height: 34px;
+                                        label: "Remove";
+                                        fill: Palette.accent-rose.with-alpha(0.18);
+                                        label-color: Palette.accent-rose;
+                                        clicked => { root.delete-savings-goal(g.id); }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1029,11 +1316,45 @@ export component MainWindow inherits Window {
                                 wrap: word-wrap;
                             }
 
-                            PillButton {
-                                label: "Export CSV";
-                                fill: Palette.accent-emerald;
-                                label-color: #052e16;
-                                clicked => { root.export-csv(); }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                PillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Export CSV";
+                                    fill: Palette.accent-emerald;
+                                    label-color: #052e16;
+                                    clicked => { root.export-csv(); }
+                                }
+                                PillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Backup JSON";
+                                    fill: Palette.accent-sky;
+                                    label-color: #082f49;
+                                    clicked => { root.export-backup-json(); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                PillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Restore JSON";
+                                    outlined: true;
+                                    clicked => { root.restore-backup-json(); }
+                                }
+                                PillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Import CSV";
+                                    outlined: true;
+                                    clicked => { root.import-csv(); }
+                                }
+                            }
+
+                            Text {
+                                text: "Imports read pocketledger_backup.json or pocketledger_import.csv from the ledger folder.";
+                                color: Palette.text-muted;
+                                font-size: 10px;
+                                wrap: word-wrap;
                             }
 
                             HorizontalLayout {

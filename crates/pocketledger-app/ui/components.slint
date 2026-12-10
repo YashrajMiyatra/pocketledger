@@ -41,6 +41,27 @@ export struct CalendarDayCell {
     is-today: bool,
 }
 
+export struct TrendMonthItem {
+    label: string,
+    income-text: string,
+    expense-text: string,
+    net-text: string,
+    income-ratio: float,
+    expense-ratio: float,
+    positive-net: bool,
+}
+
+export struct SavingsGoalItem {
+    id: int,
+    name: string,
+    saved-text: string,
+    target-text: string,
+    percent-text: string,
+    target-date: string,
+    ratio: float,
+    completed: bool,
+}
+
 export component InputBox inherits Rectangle {
     in property <string> placeholder: "";
     in-out property <string> text: "";

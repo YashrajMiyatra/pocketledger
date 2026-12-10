@@ -17,17 +17,18 @@ bind_java_type! {
         AndroidActivity => "android.app.Activity",
     },
     methods {
-        static fn share_and_save_csv {
-            name = "shareAndSaveCsv",
-            sig = (activity: AndroidActivity, file_name: JString, csv_content: JString) -> JString,
+        static fn share_and_save_file {
+            name = "shareAndSaveFile",
+            sig = (activity: AndroidActivity, file_name: JString, mime_type: JString, content: JString) -> JString,
         },
     }
 }
 
-pub fn share_and_save_csv(
+pub fn share_and_save_file(
     app: &AndroidApp,
     file_name: &str,
-    csv_content: &str,
+    mime_type: &str,
+    content: &str,
 ) -> Result<String, String> {
     let jvm = JavaVM::singleton()
         .unwrap_or_else(|_| unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) });
@@ -40,8 +41,15 @@ pub fn share_and_save_csv(
         let loader_ctx = LoaderContext::Loader(&loader);
         let _ = ExportHelperAPI::get(env, &loader_ctx)?;
         let j_name = JString::new(env, file_name)?;
-        let j_csv = JString::new(env, csv_content)?;
-        let result = ExportHelper::share_and_save_csv(env, activity.as_ref(), &j_name, &j_csv)?;
+        let j_mime = JString::new(env, mime_type)?;
+        let j_content = JString::new(env, content)?;
+        let result = ExportHelper::share_and_save_file(
+            env,
+            activity.as_ref(),
+            &j_name,
+            &j_mime,
+            &j_content,
+        )?;
         if result.is_null() {
             Ok("Opened Share Sheet.".to_string())
         } else {
@@ -49,4 +57,13 @@ pub fn share_and_save_csv(
         }
     })
     .map_err(|e: jni::errors::Error| format!("Android share error: {e}"))
+}
+
+#[allow(dead_code)]
+pub fn share_and_save_csv(
+    app: &AndroidApp,
+    file_name: &str,
+    csv_content: &str,
+) -> Result<String, String> {
+    share_and_save_file(app, file_name, "text/csv", csv_content)
 }

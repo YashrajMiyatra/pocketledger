@@ -117,8 +117,8 @@ fn group_thousands(mut n: u64) -> String {
     parts.join(",")
 }
 
-/// Parses a user-entered monetary string (such as `"12.50"`, `"$1,200"`, `"45.5"`) into positive minor units.
-pub fn parse_positive_minor(raw: &str, currency: Currency) -> Result<i64, String> {
+/// Parses a user-entered monetary string into non-negative minor units (`>= 0`).
+pub fn parse_non_negative_minor(raw: &str, currency: Currency) -> Result<i64, String> {
     let cleaned: String = raw
         .trim()
         .chars()
@@ -133,13 +133,13 @@ pub fn parse_positive_minor(raw: &str, currency: Currency) -> Result<i64, String
     }
 
     let decimals = currency.decimals() as usize;
-    let minor = if decimals == 0 {
+    if decimals == 0 {
         if cleaned.contains('.') {
             return Err(format!("{} does not use decimal places.", currency.code()));
         }
         cleaned
             .parse::<i64>()
-            .map_err(|_| "Enter a valid whole number amount.".to_string())?
+            .map_err(|_| "Enter a valid whole number amount.".to_string())
     } else {
         let mut split = cleaned.split('.');
         let whole_str = split.next().unwrap_or("");
@@ -170,9 +170,13 @@ pub fn parse_positive_minor(raw: &str, currency: Currency) -> Result<i64, String
         whole
             .checked_mul(100)
             .and_then(|w| w.checked_add(frac))
-            .ok_or_else(|| "Amount is too large.".to_string())?
-    };
+            .ok_or_else(|| "Amount is too large.".to_string())
+    }
+}
 
+/// Parses a user-entered monetary string (such as `"12.50"`, `"$1,200"`, `"45.5"`) into positive minor units.
+pub fn parse_positive_minor(raw: &str, currency: Currency) -> Result<i64, String> {
+    let minor = parse_non_negative_minor(raw, currency)?;
     if minor <= 0 {
         return Err("Amount must be greater than 0.".to_string());
     }
@@ -352,12 +356,40 @@ pub struct BudgetRule {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavingsGoal {
+    pub id: u64,
+    pub name: String,
+    pub target_minor: i64,
+    pub saved_minor: i64,
+    #[serde(default)]
+    pub target_date: String,
+}
+
+impl SavingsGoal {
+    pub fn progress_ratio(&self) -> f32 {
+        if self.target_minor > 0 {
+            self.saved_minor.max(0) as f32 / self.target_minor as f32
+        } else {
+            0.0
+        }
+    }
+}
+
+fn default_next_goal_id() -> u64 {
+    1
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerSnapshot {
     pub currency: Currency,
     pub overall_monthly_budget_minor: i64,
     pub transactions: Vec<Transaction>,
     pub category_budgets: Vec<BudgetRule>,
     pub next_id: u64,
+    #[serde(default)]
+    pub savings_goals: Vec<SavingsGoal>,
+    #[serde(default = "default_next_goal_id")]
+    pub next_goal_id: u64,
 }
 
 impl Default for LedgerSnapshot {
@@ -368,6 +400,8 @@ impl Default for LedgerSnapshot {
             transactions: Vec::new(),
             category_budgets: default_category_budgets(),
             next_id: 1,
+            savings_goals: Vec::new(),
+            next_goal_id: 1,
         }
     }
 }
@@ -691,5 +725,58 @@ impl LedgerSnapshot {
     pub fn sort_transactions_desc(&mut self) {
         self.transactions
             .sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id)));
+    }
+
+    pub fn add_savings_goal(
+        &mut self,
+        name: &str,
+        target_raw: &str,
+        saved_raw: &str,
+        target_date: &str,
+    ) -> Result<u64, String> {
+        let trimmed_name = name.trim();
+        if trimmed_name.is_empty() {
+            return Err("Goal name cannot be empty.".to_string());
+        }
+        let target_minor = parse_positive_minor(target_raw, self.currency)?;
+        let saved_minor = if saved_raw.trim().is_empty() {
+            0
+        } else {
+            parse_non_negative_minor(saved_raw, self.currency)?
+        };
+        let normalized_date = if target_date.trim().is_empty() {
+            String::new()
+        } else {
+            validate_iso_date(target_date)?
+        };
+
+        let id = self.next_goal_id.max(1);
+        self.next_goal_id = id + 1;
+        self.savings_goals.push(SavingsGoal {
+            id,
+            name: trimmed_name.to_string(),
+            target_minor,
+            saved_minor,
+            target_date: normalized_date,
+        });
+        Ok(id)
+    }
+
+    pub fn contribute_to_goal(&mut self, id: u64, delta_minor: i64) -> Result<(), String> {
+        let goal = self
+            .savings_goals
+            .iter_mut()
+            .find(|g| g.id == id)
+            .ok_or_else(|| format!("Savings goal #{id} was not found."))?;
+        goal.saved_minor = goal.saved_minor.saturating_add(delta_minor).max(0);
+        Ok(())
+    }
+
+    pub fn delete_savings_goal(&mut self, id: u64) -> bool {
+        let Some(pos) = self.savings_goals.iter().position(|g| g.id == id) else {
+            return false;
+        };
+        self.savings_goals.remove(pos);
+        true
     }
 }
