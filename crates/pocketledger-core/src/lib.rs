@@ -5,7 +5,8 @@ pub mod storage;
 
 pub use analytics::{
     available_months, compute_category_breakdown, compute_monthly_trend, compute_summary,
-    filtered_transactions, CategoryBreakdownItem, KindFilter, LedgerSummary, MonthlyTrendPoint,
+    filtered_transactions, filtered_transactions_with_category, CategoryBreakdownItem, KindFilter,
+    LedgerSummary, MonthlyTrendPoint,
 };
 pub use model::{
     build_month_calendar, default_category_budgets, parse_non_negative_minor, parse_positive_minor,
@@ -376,5 +377,25 @@ mod tests {
         assert!(points[3].income_minor > 0);
         assert!(points[3].expense_minor > 0);
         assert!(points[3].income_ratio <= 1.0 && points[3].expense_ratio <= 1.0);
+    }
+
+    #[test]
+    fn category_filter_and_recurring_stop_work() {
+        let mut ledger = seed_demo_snapshot();
+        let housing_only = filtered_transactions_with_category(
+            &ledger,
+            Some("2026-12"),
+            KindFilter::All,
+            Some(Category::Housing),
+            "",
+        );
+        assert_eq!(housing_only.len(), 1);
+        assert_eq!(housing_only[0].title, "Apartment Rent");
+
+        let active = ledger.active_recurring();
+        assert_eq!(active.len(), 2);
+        let first_id = active[0].id;
+        ledger.stop_recurrence(first_id).unwrap();
+        assert_eq!(ledger.active_recurring().len(), 1);
     }
 }

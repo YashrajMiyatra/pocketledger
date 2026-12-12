@@ -20,9 +20,9 @@ PocketLedger helps you track daily income and expenses, monitor monthly spending
 
 ## What It Does
 
-- **Monthly Overview, Spending Breakdown & 4-Month Trend**: Shows net balance, income vs. spending, overall budget progress, segmented category spending chart, a 4-month cashflow comparison bar chart, top spending categories, and recent entries.
-- **Full Activity Log, Live Search & Undo Delete**: Filter by `All`, `Expenses`, or `Income`, search titles/categories/notes in real time, tap any row to edit, or delete with an in-app **Undo** banner.
-- **Interactive Calendar Picker & Recurring Entries**: Pick dates via `-1 day` / `Today` / `+1 day` or the 6×7 calendar popup, and schedule `One-time`, `Weekly`, or `Monthly` recurring transactions that materialize automatically on due dates.
+- **Monthly Overview, Spending Breakdown & 4-Month Trend**: Shows net balance, income vs. spending, overall budget progress, segmented category spending chart, a 4-month cashflow comparison bar chart, tappable top spending categories, and recent entries.
+- **Full Activity Log, Category Filter & Undo Delete**: Filter by `All`, `Expenses`, or `Income`, tap category filter chips (or tap a category on Overview), search titles/categories/notes in real time, tap any row to edit, or delete with an in-app **Undo** banner.
+- **Interactive Calendar Picker & Recurring Schedules Manager**: Pick dates via `-1 day` / `Today` / `+1 day` or the 6×7 calendar popup, schedule `One-time`, `Weekly`, or `Monthly` entries, and review or stop active recurring rules in Budgets.
 - **Per-Category Budgets & Savings Goals**: Track 8 category limits with inline threshold editing and manage long-term **Savings Goals** with progress bars and one-tap deposits.
 - **Multi-Profile Ledgers & PIN Lock**: Create, switch, rename, and delete isolated profiles (`Personal`, `Business`, etc.) protected by an optional salted SHA-256 PIN lock screen.
 - **Multi-Currency Integer Accounting**: Supports **USD (`$`)**, **EUR (`€`)**, **GBP (`£`)**, **INR (`₹`)**, and **JPY (`¥`)** using exact integer minor-unit arithmetic.

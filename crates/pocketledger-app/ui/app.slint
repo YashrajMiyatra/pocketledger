@@ -6,6 +6,7 @@ import {
     CalendarDayCell,
     TrendMonthItem,
     SavingsGoalItem,
+    RecurringItem,
     InputBox,
     PillButton,
     TxRow,
@@ -16,7 +17,7 @@ import {
     TabIconSettings,
 } from "components.slint";
 
-export { TxItem, CategoryBudgetItem, OptionChip, CalendarDayCell, TrendMonthItem, SavingsGoalItem }
+export { TxItem, CategoryBudgetItem, OptionChip, CalendarDayCell, TrendMonthItem, SavingsGoalItem, RecurringItem }
 
 export component MainWindow inherits Window {
     title: "PocketLedger";
@@ -55,10 +56,13 @@ export component MainWindow inherits Window {
     in property <[CategoryBudgetItem]> category-budgets;
     in property <[TrendMonthItem]> trend-months;
     in property <[SavingsGoalItem]> savings-goals;
+    in property <[RecurringItem]> recurring-items;
 
     // Activity filters
     in-out property <string> search-query: "";
     in-out property <int> kind-filter: 0; // 0: All, 1: Expense, 2: Income
+    in-out property <int> category-filter: -1; // -1: All Categories
+    in property <[OptionChip]> activity-category-chips;
     in property <string> activity-summary-text: "";
 
     // Undo banner
@@ -120,6 +124,10 @@ export component MainWindow inherits Window {
     callback next-period();
     callback search-changed(string);
     callback kind-filter-changed(int);
+    callback category-filter-changed(int);
+    callback open-category-activity(int);
+    callback stop-recurring(int);
+    callback run-due-recurring();
     callback delete-transaction(int);
     callback undo-delete();
     callback dismiss-undo();
@@ -654,6 +662,8 @@ export component MainWindow inherits Window {
                             visible: idx < 3;
                             height: idx < 3 ? 76px : 0px;
                             item: cat;
+                            interactive: true;
+                            select-category(cat-idx) => { root.open-category-activity(cat-idx); }
                         }
                     }
 
@@ -776,6 +786,40 @@ export component MainWindow inherits Window {
                             clicked => {
                                 root.kind-filter = 2;
                                 root.kind-filter-changed(2);
+                            }
+                        }
+                    }
+
+                    // Category filter chips
+                    Flickable {
+                        height: 36px;
+                        vertical-stretch: 0;
+                        HorizontalLayout {
+                            width: self.preferred-width;
+                            spacing: 6px;
+                            for chip in root.activity-category-chips: Rectangle {
+                                width: chip-lbl.preferred-width + 20px;
+                                height: 32px;
+                                border-radius: 8px;
+                                background: chip.selected ? chip.accent : Palette.bg-card;
+                                border-width: 1px;
+                                border-color: chip.selected ? chip.accent : Palette.border-subtle;
+
+                                chip-lbl := Text {
+                                    text: chip.label;
+                                    color: chip.selected ? #082f49 : Palette.text-secondary;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+
+                                TouchArea {
+                                    clicked => {
+                                        root.category-filter = chip.index;
+                                        root.category-filter-changed(chip.index);
+                                    }
+                                }
                             }
                         }
                     }
@@ -1055,6 +1099,119 @@ export component MainWindow inherits Window {
                                         fill: Palette.accent-rose.with-alpha(0.18);
                                         label-color: Palette.accent-rose;
                                         clicked => { root.delete-savings-goal(g.id); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Recurring Schedules Section
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: "Recurring Schedules";
+                            color: Palette.text-primary;
+                            font-size: 15px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        PillButton {
+                            width: 96px;
+                            height: 30px;
+                            label: "Check Due";
+                            outlined: true;
+                            clicked => { root.run-due-recurring(); }
+                        }
+                    }
+
+                    if root.recurring-items.length == 0: Rectangle {
+                        height: 60px;
+                        border-radius: 14px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+                        Text {
+                            text: "No active Weekly or Monthly schedules.";
+                            color: Palette.text-muted;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        for r in root.recurring-items: Rectangle {
+                            border-radius: 14px;
+                            background: r-touch.pressed ? Palette.bg-card-alt : Palette.bg-card;
+                            border-width: 1px;
+                            border-color: Palette.border-subtle;
+
+                            r-touch := TouchArea {
+                                clicked => { root.open-edit-modal(r.id); }
+                            }
+
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                alignment: space-between;
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    horizontal-stretch: 1;
+
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        border-radius: 9px;
+                                        background: r.category-color.with-alpha(0.18);
+                                        border-width: 1px;
+                                        border-color: r.category-color.with-alpha(0.45);
+                                        Text {
+                                            text: r.category-tag;
+                                            color: r.category-color;
+                                            font-size: 11px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: r.title;
+                                            color: Palette.text-primary;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: r.recurrence-label + " · Next " + r.next-due-date;
+                                            color: Palette.text-secondary;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: r.amount-text;
+                                        color: r.is-income ? Palette.accent-emerald : Palette.text-primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                    PillButton {
+                                        width: 58px;
+                                        height: 30px;
+                                        label: "Stop";
+                                        fill: Palette.accent-rose.with-alpha(0.18);
+                                        label-color: Palette.accent-rose;
+                                        clicked => { root.stop-recurring(r.id); }
                                     }
                                 }
                             }
