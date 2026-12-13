@@ -12,9 +12,9 @@ PocketLedger helps you track daily income and expenses, monitor monthly spending
 | :---: | :---: | :---: |
 | <img src="docs/screenshots/01_overview.png" width="240" alt="Overview tab" /> | <img src="docs/screenshots/02_activity.png" width="240" alt="Activity tab" /> | <img src="docs/screenshots/03_budgets.png" width="240" alt="Budgets tab" /> |
 
-| Settings & Export | Add / Edit Transaction |
-| :---: | :---: |
-| <img src="docs/screenshots/04_settings.png" width="240" alt="Settings tab" /> | <img src="docs/screenshots/05_edit_modal.png" width="240" alt="Edit transaction modal" /> |
+| Settings & Export | Add / Edit Transaction | Sign In & Sign Up |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/04_settings.png" width="240" alt="Settings tab" /> | <img src="docs/screenshots/05_edit_modal.png" width="240" alt="Edit transaction modal" /> | <img src="docs/screenshots/06_auth.png" width="240" alt="Sign In and Sign Up screen" /> |
 
 ---
 
@@ -26,7 +26,7 @@ PocketLedger helps you track daily income and expenses, monitor monthly spending
 - **Per-Category Budgets & Savings Goals**: Track 8 category limits with inline threshold editing and manage long-term **Savings Goals** with progress bars and one-tap deposits.
 - **Multi-Profile Ledgers, PIN & Biometric Lock**: Create, switch, rename, and delete isolated profiles (`Personal`, `Business`, etc.) protected by an optional salted SHA-256 PIN plus native **Fingerprint / Face ID** unlock on Android (`BiometricPrompt`) and iOS (`LocalAuthentication`).
 - **Multi-Currency Integer Accounting**: Supports **USD (`$`)**, **EUR (`€`)**, **GBP (`£`)**, **INR (`₹`)**, and **JPY (`¥`)** using exact integer minor-unit arithmetic.
-- **Backup, Restore & Native Android Share Sheet**: Persists atomically to JSON, exports RFC-4180 CSV or full JSON backups (directly saving to `Downloads/PocketLedger` and opening Android's Share Sheet), and imports CSV/JSON backups.
+- **Backup, Restore & Embedded SQLite Database**: Persists data in an embedded SQLite database (`pocketledger.db` via `rusqlite`, automatically migrating legacy JSON ledgers), includes a **Sign In / Create Account** page with Guest Mode & Google OAuth hook, exports RFC-4180 CSV or full JSON backups (directly saving to `Downloads/PocketLedger` and opening Android's Share Sheet), and imports CSV/JSON backups.
 - **Validated Input**: Rejects empty titles, zero/negative amounts, invalid decimal places (e.g. decimals for `JPY`), and invalid calendar dates including leap-year checks (`YYYY-MM-DD`).
 
 ---

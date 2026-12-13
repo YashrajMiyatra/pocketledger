@@ -8,10 +8,10 @@ use directories::UserDirs;
 use pocketledger_core::{
     available_months, backup_json_string, build_month_calendar, compute_category_breakdown,
     compute_monthly_trend, compute_summary, export_csv, filtered_transactions,
-    filtered_transactions_with_category, import_csv_into_snapshot, load_or_seed,
-    restore_snapshot_json, save_atomic, seed_demo_snapshot, shift_iso_date_days, step_year_month,
-    today_iso_date, Category, Currency, KindFilter, LedgerSnapshot, NewTransactionInput,
-    ProfileRegistry, Recurrence, Transaction, TransactionKind,
+    filtered_transactions_with_category, import_csv_into_snapshot, restore_snapshot_json,
+    seed_demo_snapshot, shift_iso_date_days, step_year_month, today_iso_date, AccountRecord,
+    Category, Currency, GoogleAuthConfig, KindFilter, LedgerSnapshot, NewTransactionInput,
+    PocketDb, ProfileRegistry, Recurrence, Transaction, TransactionKind,
 };
 use slint::{Color, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -22,6 +22,8 @@ slint::include_modules!();
 
 struct AppController {
     data_dir: PathBuf,
+    db: PocketDb,
+    active_account: Option<AccountRecord>,
     profiles: ProfileRegistry,
     ledger: LedgerSnapshot,
     storage_path: PathBuf,
@@ -41,16 +43,22 @@ struct AppController {
 
 impl AppController {
     fn new(data_dir: PathBuf) -> Result<Self, String> {
-        let profiles = ProfileRegistry::load_or_init(&data_dir).map_err(|e| e.to_string())?;
-        let storage_path = profiles.active_ledger_path(&data_dir);
+        let mut db = PocketDb::open_or_migrate(&data_dir).map_err(|e| e.to_string())?;
+        let active_account = db.active_account().map_err(|e| e.to_string())?;
+        let profiles = db.load_profiles().map_err(|e| e.to_string())?;
+        let storage_path = db.path().to_path_buf();
         let export_path = default_export_path(&data_dir);
-        let mut ledger = load_or_seed(&storage_path).map_err(|e| e.to_string())?;
+        let mut ledger = db
+            .load_ledger(profiles.active_profile_id)
+            .map_err(|e| e.to_string())?;
         if ledger.materialize_recurring(&today_iso_date()) > 0 {
-            let _ = save_atomic(&storage_path, &ledger);
+            let _ = db.save_ledger(profiles.active_profile_id, &ledger);
         }
         let (cal_year, cal_month) = parse_year_month(&today_iso_date());
         let mut controller = Self {
             data_dir,
+            db,
+            active_account,
             profiles,
             ledger,
             storage_path,
@@ -77,10 +85,15 @@ impl AppController {
     }
 
     fn reload_active_profile(&mut self) -> Result<(), String> {
-        self.storage_path = self.profiles.active_ledger_path(&self.data_dir);
-        let mut ledger = load_or_seed(&self.storage_path).map_err(|e| e.to_string())?;
+        self.storage_path = self.db.path().to_path_buf();
+        let mut ledger = self
+            .db
+            .load_ledger(self.profiles.active_profile_id)
+            .map_err(|e| e.to_string())?;
         if ledger.materialize_recurring(&today_iso_date()) > 0 {
-            let _ = save_atomic(&self.storage_path, &ledger);
+            let _ = self
+                .db
+                .save_ledger(self.profiles.active_profile_id, &ledger);
         }
         self.ledger = ledger;
         self.last_deleted = None;
@@ -93,13 +106,13 @@ impl AppController {
 
     fn switch_profile(&mut self, id: u64) -> Result<(), String> {
         self.profiles.switch_profile(id)?;
-        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())?;
+        self.db.save_profiles(&self.profiles).map_err(|e| e.to_string())?;
         self.reload_active_profile()
     }
 
     fn create_profile(&mut self, name: &str) -> Result<u64, String> {
         let id = self.profiles.add_profile(name)?;
-        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())?;
+        self.db.save_profiles(&self.profiles).map_err(|e| e.to_string())?;
         self.unlocked_profile_id = Some(id);
         self.reload_active_profile()?;
         Ok(id)
@@ -107,19 +120,19 @@ impl AppController {
 
     fn rename_active_profile(&mut self, name: &str) -> Result<(), String> {
         self.profiles.rename_active_profile(name)?;
-        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())
+        self.db.save_profiles(&self.profiles).map_err(|e| e.to_string())
     }
 
     fn set_active_pin(&mut self, pin: &str) -> Result<(), String> {
         self.profiles.set_active_profile_pin(pin)?;
-        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())?;
+        self.db.save_profiles(&self.profiles).map_err(|e| e.to_string())?;
         self.unlocked_profile_id = Some(self.profiles.active_profile_id);
         Ok(())
     }
 
     fn clear_active_pin(&mut self) -> Result<(), String> {
         self.profiles.clear_active_profile_pin();
-        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())
+        self.db.save_profiles(&self.profiles).map_err(|e| e.to_string())
     }
 
     fn toggle_active_biometric(&mut self) -> Result<bool, String> {
@@ -127,7 +140,7 @@ impl AppController {
             .profiles
             .profile_biometric_enabled(self.profiles.active_profile_id);
         self.profiles.set_active_profile_biometric(next)?;
-        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())?;
+        self.db.save_profiles(&self.profiles).map_err(|e| e.to_string())?;
         Ok(next)
     }
 
@@ -157,7 +170,7 @@ impl AppController {
     fn delete_active_profile(&mut self) -> Result<(), String> {
         let id = self.profiles.active_profile_id;
         self.profiles.delete_profile(&self.data_dir, id)?;
-        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())?;
+        self.db.save_profiles(&self.profiles).map_err(|e| e.to_string())?;
         self.reload_active_profile()
     }
 
@@ -232,8 +245,10 @@ impl AppController {
         self.period_idx = 0;
     }
 
-    fn persist(&self) -> Result<(), String> {
-        save_atomic(&self.storage_path, &self.ledger).map_err(|e| e.to_string())
+    fn persist(&mut self) -> Result<(), String> {
+        self.db
+            .save_ledger(self.profiles.active_profile_id, &self.ledger)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -549,7 +564,26 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
         .collect();
     ui.set_recurring_items(ModelRc::new(VecModel::from(recurring_items)));
 
-    // Settings, profiles & chips
+    // Settings, Account, profiles & chips
+    match &ctrl.active_account {
+        Some(acc) => {
+            ui.set_is_account_signed_in(true);
+            let tag = if acc.provider == "google" { "Google" } else { "Email" };
+            ui.set_active_account_label(SharedString::from(format!(
+                "{} ({} · {tag})",
+                acc.name, acc.email
+            )));
+        }
+        None => {
+            ui.set_is_account_signed_in(false);
+            ui.set_active_account_label(SharedString::from("Guest Mode (Local SQLite)"));
+        }
+    }
+    if let Ok((acc_count, tx_count)) = ctrl.db.stats_summary() {
+        ui.set_db_stats_text(SharedString::from(format!(
+            "SQLite DB: {acc_count} account(s) · {tx_count} stored transaction(s)"
+        )));
+    }
     ui.set_profile_chips(build_profile_chips(&ctrl.profiles));
     ui.set_rename_profile_input(SharedString::from(active_profile_name.as_str()));
     let active_id = ctrl.profiles.active_profile_id;
@@ -642,8 +676,95 @@ fn build_ui_with_android_app(
 
     {
         let ctrl = controller.borrow();
+        ui.set_show_auth_page(ctrl.active_account.is_none());
         sync_ui(&ui, &ctrl);
         sync_budget_editor(&ui, &ctrl);
+    }
+
+    // Account Sign Up / Sign In / Google / Guest callbacks
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_submit_auth(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let is_signup = ui.get_auth_is_signup();
+            let name = ui.get_auth_name_input().to_string();
+            let email = ui.get_auth_email_input().to_string();
+            let password = ui.get_auth_password_input().to_string();
+            let mut c = ctrl.borrow_mut();
+            let res = if is_signup {
+                c.db.sign_up_email(&name, &email, &password)
+            } else {
+                c.db.sign_in_email(&email, &password)
+            };
+            match res {
+                Ok(acc) => {
+                    c.active_account = Some(acc);
+                    ui.set_auth_error(SharedString::from(""));
+                    ui.set_auth_password_input(SharedString::from(""));
+                    ui.set_show_auth_page(false);
+                    sync_ui(&ui, &c);
+                }
+                Err(err) => {
+                    ui.set_auth_error(SharedString::from(err));
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_continue_with_google(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let cfg = GoogleAuthConfig::from_env();
+            if cfg.is_configured() {
+                ui.set_auth_error(SharedString::from(
+                    "Google OAuth client detected; connect Supabase/OAuth PKCE redirect handler in Phase 2.",
+                ));
+            } else {
+                ui.set_auth_error(SharedString::from(
+                    "Google Sign-In needs a Google OAuth Client ID (Phase 2 cloud setup). Use Email Sign-Up or Continue Offline for now.",
+                ));
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_continue_as_guest(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_auth_error(SharedString::from(""));
+                ui.set_show_auth_page(false);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_open_auth_page(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_auth_error(SharedString::from(""));
+                ui.set_show_auth_page(true);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_sign_out_account(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            let _ = c.db.sign_out();
+            c.active_account = None;
+            ui.set_auth_password_input(SharedString::from(""));
+            ui.set_auth_error(SharedString::from(""));
+            ui.set_auth_is_signup(false);
+            ui.set_show_auth_page(true);
+            sync_ui(&ui, &c);
+        });
     }
 
     // Period switching
@@ -1744,7 +1865,7 @@ mod tests {
 
         let biz_id = ctrl.create_profile("Business").unwrap();
         assert_eq!(ctrl.profiles.active_profile().id, biz_id);
-        assert!(ctrl.storage_path.ends_with(format!("ledger_profile_{biz_id}.json")));
+        assert!(ctrl.storage_path.ends_with("pocketledger.db"));
 
         ctrl.switch_profile(1).unwrap();
         assert_eq!(ctrl.profiles.active_profile().name, "Personal");

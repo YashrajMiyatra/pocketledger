@@ -56,6 +56,7 @@ fn main() {
 
     let ui = build_ui(temp_data.clone()).expect("Failed to build UI");
     ui.show().expect("Failed to show headless UI");
+    ui.set_show_auth_page(false);
 
     // 1. Overview
     ui.set_active_tab(0);
@@ -77,6 +78,11 @@ fn main() {
     ui.set_active_tab(0);
     ui.invoke_open_edit_modal(3);
     capture(&window, &out_dir.join("05_edit_modal.ppm"));
+
+    // 6. Sign In / Sign Up screen
+    ui.set_show_auth_page(true);
+    ui.set_auth_is_signup(true);
+    capture(&window, &out_dir.join("06_auth.ppm"));
 
     let _ = fs::remove_dir_all(&temp_data);
     println!("Rendered PPM frames to {}", out_dir.display());
