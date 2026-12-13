@@ -9,8 +9,9 @@
 - [x] **Interactive calendar picker & spending breakdown (`#7`)**: 6×7 calendar popup & segmented Overview bar.
 - [x] **Backup/Restore, Cashflow Trend & Savings Goals**: Full JSON backup/restore, CSV import, 4-month Overview trend chart, and Savings Goals tracker.
 - [x] **Recurring Schedules Manager & Category Filter**: View active Weekly/Monthly schedules with 1-tap `Stop` / `Check Due`, plus horizontal Activity category chips and tappable Overview category bars.
+- [x] **Native Biometric Unlock (`Android` + `iOS`)**: Fingerprint / Face ID unlock via `BiometricPrompt` (Android) and `LocalAuthentication` (iOS) with PIN fallback and `Lock Now` control.
 
 ## Upcoming Ideas
 - **Custom user categories & category icons**: Create, rename, and color-code custom spending categories beyond the built-in 10.
-- **Biometric unlock & encrypted backups**: Fingerprint/Face ID unlock bridge on Android/iOS and passphrase-encrypted `.plbak` exports.
+- **SQLite storage, Email/Google Auth & Cloud Sync**: Upgrade storage to SQLite, add Sign Up / Sign In + Google OAuth, and encrypted backups.
 - **Android Storage Access Framework (SAF) file picker**: Interactive OS file chooser when picking external CSV/JSON files to import.

@@ -89,6 +89,8 @@ export component MainWindow inherits Window {
     in-out property <string> rename-profile-input: "";
     in-out property <string> pin-input: "";
     in property <bool> active-profile-has-pin: false;
+    in property <bool> active-profile-biometric: false;
+    in property <bool> biometric-available: false;
     in property <bool> can-delete-profile: false;
     in property <[OptionChip]> currency-chips;
     in-out property <string> overall-budget-input: "";
@@ -98,6 +100,7 @@ export component MainWindow inherits Window {
 
     // Profile lock screen state
     in property <bool> is-profile-locked: false;
+    in property <bool> biometric-busy: false;
     in-out property <string> unlock-pin-input: "";
     in property <string> unlock-error: "";
 
@@ -151,7 +154,11 @@ export component MainWindow inherits Window {
     callback rename-active-profile();
     callback set-profile-pin();
     callback clear-profile-pin();
+    callback toggle-profile-biometric();
+    callback lock-active-profile();
     callback unlock-active-profile();
+    callback biometric-unlock-requested();
+    callback complete-biometric-unlock(bool, string);
     callback delete-active-profile();
     callback select-currency(int);
     callback save-overall-budget();
@@ -1361,6 +1368,32 @@ export component MainWindow inherits Window {
                                     clicked => { root.clear-profile-pin(); }
                                 }
                             }
+
+                            if root.active-profile-has-pin: HorizontalLayout {
+                                spacing: 8px;
+                                PillButton {
+                                    horizontal-stretch: 1;
+                                    height: 36px;
+                                    label: root.active-profile-biometric ? "Biometric Unlock: ON" : "Biometric Unlock: OFF";
+                                    fill: root.active-profile-biometric ? Palette.accent-emerald.with-alpha(0.22) : Palette.bg-input;
+                                    label-color: root.active-profile-biometric ? Palette.accent-emerald : Palette.text-secondary;
+                                    clicked => { root.toggle-profile-biometric(); }
+                                }
+                                PillButton {
+                                    width: 96px;
+                                    height: 36px;
+                                    label: "Lock Now";
+                                    outlined: true;
+                                    clicked => { root.lock-active-profile(); }
+                                }
+                            }
+
+                            if root.active-profile-has-pin && !root.biometric-available: Text {
+                                text: "Fingerprint / Face ID hardware appears on supported Android & iOS phones.";
+                                color: Palette.text-muted;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
                         }
                     }
 
@@ -1996,10 +2029,21 @@ export component MainWindow inherits Window {
                 }
 
                 PillButton {
-                    label: "Unlock";
+                    label: "Unlock with PIN";
                     fill: Palette.accent-sky;
                     label-color: #082f49;
                     clicked => { root.unlock-active-profile(); }
+                }
+
+                if root.active-profile-biometric && root.biometric-available: PillButton {
+                    label: root.biometric-busy ? "Checking Fingerprint / Face ID..." : "Unlock with Fingerprint / Face ID";
+                    fill: Palette.accent-emerald;
+                    label-color: #052e16;
+                    clicked => {
+                        if !root.biometric-busy {
+                            root.biometric-unlock-requested();
+                        }
+                    }
                 }
 
                 if root.profile-chips.length > 1: Text {

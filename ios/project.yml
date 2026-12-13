@@ -51,3 +51,4 @@ targets:
       - sdk: MobileCoreServices.framework
       - sdk: UniformTypeIdentifiers.framework
       - sdk: Security.framework
+      - sdk: LocalAuthentication.framework

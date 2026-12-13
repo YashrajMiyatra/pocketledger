@@ -316,6 +316,8 @@ mod tests {
         assert!(!reg.profile_has_pin(1));
         assert!(reg.verify_profile_pin(1, ""));
 
+        assert!(reg.set_active_profile_biometric(true).is_err());
+
         assert!(reg.set_active_profile_pin("12").is_err());
         assert!(reg.set_active_profile_pin("abcd").is_err());
         reg.set_active_profile_pin("2580").unwrap();
@@ -323,8 +325,12 @@ mod tests {
         assert!(reg.verify_profile_pin(1, "2580"));
         assert!(!reg.verify_profile_pin(1, "0000"));
 
+        reg.set_active_profile_biometric(true).unwrap();
+        assert!(reg.profile_biometric_enabled(1));
+
         reg.clear_active_profile_pin();
         assert!(!reg.profile_has_pin(1));
+        assert!(!reg.profile_biometric_enabled(1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

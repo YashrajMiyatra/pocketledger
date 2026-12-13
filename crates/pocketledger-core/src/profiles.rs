@@ -10,6 +10,8 @@ pub struct UserProfile {
     pub name: String,
     #[serde(default)]
     pub pin_hash: Option<String>,
+    #[serde(default)]
+    pub biometric_enabled: bool,
 }
 
 /// Manages local user/workspace profiles (e.g. Personal, Business, Household).
@@ -28,6 +30,7 @@ impl Default for ProfileRegistry {
                 id: 1,
                 name: "Personal".to_string(),
                 pin_hash: None,
+                biometric_enabled: false,
             }],
             next_profile_id: 2,
         }
@@ -109,6 +112,7 @@ impl ProfileRegistry {
             id,
             name,
             pin_hash: None,
+            biometric_enabled: false,
         });
         self.active_profile_id = id;
         Ok(id)
@@ -146,7 +150,29 @@ impl ProfileRegistry {
         let active_id = self.active_profile_id;
         if let Some(profile) = self.profiles.iter_mut().find(|p| p.id == active_id) {
             profile.pin_hash = None;
+            profile.biometric_enabled = false;
         }
+    }
+
+    pub fn set_active_profile_biometric(&mut self, enabled: bool) -> Result<(), String> {
+        let active_id = self.active_profile_id;
+        let profile = self
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == active_id)
+            .ok_or_else(|| "Active profile not found.".to_string())?;
+        if enabled && profile.pin_hash.is_none() {
+            return Err("Set a profile PIN before enabling biometric unlock.".to_string());
+        }
+        profile.biometric_enabled = enabled;
+        Ok(())
+    }
+
+    pub fn profile_biometric_enabled(&self, id: u64) -> bool {
+        self.profiles
+            .iter()
+            .find(|p| p.id == id)
+            .is_some_and(|p| p.pin_hash.is_some() && p.biometric_enabled)
     }
 
     pub fn profile_has_pin(&self, id: u64) -> bool {
