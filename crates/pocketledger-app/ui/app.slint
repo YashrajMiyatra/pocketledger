@@ -98,7 +98,16 @@ export component MainWindow inherits Window {
     in property <bool> settings-feedback-error: false;
     in property <string> storage-path-text: "";
 
-    // Profile lock screen state
+    // Profile lock & Auth page state
+    in-out property <bool> show-auth-page: true;
+    in-out property <bool> auth-is-signup: false;
+    in-out property <string> auth-name-input: "";
+    in-out property <string> auth-email-input: "";
+    in-out property <string> auth-password-input: "";
+    in property <string> auth-error: "";
+    in property <string> active-account-label: "Offline Guest Mode";
+    in property <bool> is-account-signed-in: false;
+    in property <string> db-stats-text: "";
     in property <bool> is-profile-locked: false;
     in property <bool> biometric-busy: false;
     in-out property <string> unlock-pin-input: "";
@@ -160,6 +169,11 @@ export component MainWindow inherits Window {
     callback biometric-unlock-requested();
     callback complete-biometric-unlock(bool, string);
     callback delete-active-profile();
+    callback submit-auth();
+    callback continue-with-google();
+    callback continue-as-guest();
+    callback open-auth-page();
+    callback sign-out-account();
     callback select-currency(int);
     callback save-overall-budget();
     callback export-csv();
@@ -1241,6 +1255,74 @@ export component MainWindow inherits Window {
                     padding-bottom: 18px;
                     spacing: 14px;
 
+                    // Account & SQLite Database Card
+                    Rectangle {
+                        vertical-stretch: 0;
+                        border-radius: 16px;
+                        background: Palette.bg-card;
+                        border-width: 1px;
+                        border-color: Palette.border-subtle;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text {
+                                    text: "Account & Database";
+                                    color: Palette.text-primary;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    height: 22px;
+                                    width: 78px;
+                                    border-radius: 7px;
+                                    background: root.is-account-signed-in ? Palette.accent-emerald.with-alpha(0.18) : Palette.bg-input;
+                                    Text {
+                                        text: root.is-account-signed-in ? "Signed In" : "Offline";
+                                        color: root.is-account-signed-in ? Palette.accent-emerald : Palette.text-secondary;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: root.active-account-label;
+                                color: Palette.text-primary;
+                                font-size: 13px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+
+                            if root.db-stats-text != "": Text {
+                                text: root.db-stats-text;
+                                color: Palette.text-muted;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+
+                            PillButton {
+                                height: 38px;
+                                label: root.is-account-signed-in ? "Sign Out" : "Sign In / Create Account";
+                                fill: root.is-account-signed-in ? Palette.accent-rose.with-alpha(0.2) : Palette.accent-sky;
+                                label-color: root.is-account-signed-in ? Palette.accent-rose : #082f49;
+                                clicked => {
+                                    if root.is-account-signed-in {
+                                        root.sign-out-account();
+                                    } else {
+                                        root.open-auth-page();
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // User Profiles Card
                     Rectangle {
                         vertical-stretch: 0;
@@ -2080,6 +2162,172 @@ export component MainWindow inherits Window {
                             TouchArea {
                                 clicked => { root.select-profile(chip.index); }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Sign In / Sign Up Fullscreen View
+    if root.show-auth-page: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: Palette.bg-root;
+
+        TouchArea { }
+
+        Flickable {
+            width: parent.width;
+            height: parent.height - root.ime-height;
+
+            VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                padding-top: root.effective-top + 36px;
+                padding-bottom: root.effective-bottom + 24px;
+                padding-left: 20px + root.effective-left;
+                padding-right: 20px + root.effective-right;
+                spacing: 20px;
+
+                VerticalLayout {
+                    vertical-stretch: 0;
+                    alignment: start;
+                    spacing: 4px;
+                    Text {
+                        text: "PocketLedger";
+                        color: Palette.text-primary;
+                        font-size: 26px;
+                        font-weight: 800;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "Personal Finance · SQLite Local-First";
+                        color: Palette.accent-sky;
+                        font-size: 12px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 0;
+                    height: auth-body.preferred-height;
+                    border-radius: 20px;
+                    background: Palette.bg-card;
+                    border-width: 1px;
+                    border-color: Palette.border-subtle;
+
+                    auth-body := VerticalLayout {
+                        alignment: start;
+                        padding: 18px;
+                        spacing: 12px;
+
+                        // Sign In / Create Account Switcher
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PillButton {
+                                horizontal-stretch: 1;
+                                height: 36px;
+                                label: "Sign In";
+                                fill: !root.auth-is-signup ? Palette.accent-sky : Palette.bg-input;
+                                label-color: !root.auth-is-signup ? #082f49 : Palette.text-secondary;
+                                clicked => { root.auth-is-signup = false; }
+                            }
+                            PillButton {
+                                horizontal-stretch: 1;
+                                height: 36px;
+                                label: "Create Account";
+                                fill: root.auth-is-signup ? Palette.accent-sky : Palette.bg-input;
+                                label-color: root.auth-is-signup ? #082f49 : Palette.text-secondary;
+                                clicked => { root.auth-is-signup = true; }
+                            }
+                        }
+
+                        if root.auth-is-signup: InputBox {
+                            placeholder: "Full Name";
+                            text <=> root.auth-name-input;
+                        }
+
+                        InputBox {
+                            placeholder: "Email Address";
+                            text <=> root.auth-email-input;
+                        }
+
+                        InputBox {
+                            placeholder: root.auth-is-signup ? "Password (6+ characters)" : "Password";
+                            text <=> root.auth-password-input;
+                            input-type: InputType.password;
+                        }
+
+                        if root.auth-error != "": Text {
+                            text: root.auth-error;
+                            color: Palette.accent-rose;
+                            font-size: 12px;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+
+                        PillButton {
+                            height: 44px;
+                            label: root.auth-is-signup ? "Create Account" : "Sign In";
+                            fill: Palette.accent-sky;
+                            label-color: #082f49;
+                            clicked => { root.submit-auth(); }
+                        }
+
+                        Text {
+                            text: "or";
+                            color: Palette.text-muted;
+                            font-size: 11px;
+                            horizontal-alignment: center;
+                        }
+
+                        // Continue with Google Button
+                        Rectangle {
+                            height: 44px;
+                            border-radius: 10px;
+                            background: g-touch.pressed ? #e2e8f0 : #f8fafc;
+
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    y: 11px;
+                                    border-radius: 11px;
+                                    background: #2563eb;
+                                    Text {
+                                        text: "G";
+                                        color: #ffffff;
+                                        font-size: 13px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                Text {
+                                    text: root.auth-is-signup ? "Sign up with Google" : "Continue with Google";
+                                    color: #0f172a;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            g-touch := TouchArea {
+                                clicked => { root.continue-with-google(); }
+                            }
+                        }
+
+                        PillButton {
+                            height: 36px;
+                            label: "Continue Offline as Guest";
+                            outlined: true;
+                            clicked => { root.continue-as-guest(); }
                         }
                     }
                 }

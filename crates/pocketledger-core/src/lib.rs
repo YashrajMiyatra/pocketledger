@@ -1,4 +1,5 @@
 pub mod analytics;
+pub mod db;
 pub mod model;
 pub mod profiles;
 pub mod storage;
@@ -8,6 +9,7 @@ pub use analytics::{
     filtered_transactions, filtered_transactions_with_category, CategoryBreakdownItem, KindFilter,
     LedgerSummary, MonthlyTrendPoint,
 };
+pub use db::{AccountRecord, GoogleAuthConfig, PocketDb};
 pub use model::{
     build_month_calendar, default_category_budgets, parse_non_negative_minor, parse_positive_minor,
     shift_iso_date_days, step_year_month, today_iso_date, validate_iso_date, BudgetRule,
@@ -403,5 +405,50 @@ mod tests {
         let first_id = active[0].id;
         ledger.stop_recurrence(first_id).unwrap();
         assert_eq!(ledger.active_recurring().len(), 1);
+    }
+
+    #[test]
+    fn sqlite_database_auth_and_json_migration_work() {
+        let dir = unique_temp_dir("sqlite_auth");
+        // Seed legacy JSON first to verify automatic one-time migration into SQLite
+        let mut legacy_reg = ProfileRegistry::load_or_init(&dir).unwrap();
+        let biz = legacy_reg.add_profile("Business").unwrap();
+        legacy_reg.save(&dir).unwrap();
+        let mut biz_ledger = seed_demo_snapshot();
+        biz_ledger.currency = Currency::Inr;
+        save_atomic(&ProfileRegistry::ledger_path_for(&dir, biz), &biz_ledger).unwrap();
+
+        let mut db = PocketDb::open_or_migrate(&dir).unwrap();
+        let loaded_reg = db.load_profiles().unwrap();
+        assert_eq!(loaded_reg.profiles.len(), 2);
+        assert_eq!(db.load_ledger(biz).unwrap().currency, Currency::Inr);
+
+        // Email sign-up, duplicate prevention, sign-out & sign-in
+        assert!(db.sign_up_email("Yashraj", "bad-email", "secret12").is_err());
+        assert!(db.sign_up_email("Yashraj", "yash@example.com", "123").is_err());
+        let acc = db
+            .sign_up_email("Yashraj", "Yash@Example.com", "strongpass")
+            .unwrap();
+        assert_eq!(acc.email, "yash@example.com");
+        assert!(db.sign_up_email("Yashraj", "yash@example.com", "otherpass").is_err());
+        assert_eq!(db.active_account().unwrap().unwrap().id, acc.id);
+
+        db.sign_out().unwrap();
+        assert!(db.active_account().unwrap().is_none());
+        assert!(db.sign_in_email("yash@example.com", "wrong").is_err());
+        let signed_in = db.sign_in_email("yash@example.com", "strongpass").unwrap();
+        assert_eq!(signed_in.id, acc.id);
+
+        // Google profile upsert hook
+        let g = db
+            .sign_in_google_profile("Yash Google", "google_user@gmail.com", "sub_12345")
+            .unwrap();
+        assert_eq!(g.provider, "google");
+        assert_eq!(db.active_account().unwrap().unwrap().email, "google_user@gmail.com");
+
+        let (accounts_n, txs_n) = db.stats_summary().unwrap();
+        assert_eq!(accounts_n, 2);
+        assert!(txs_n >= 20);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

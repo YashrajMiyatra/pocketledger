@@ -224,15 +224,19 @@ impl ProfileRegistry {
     }
 }
 
-/// Computes a salted SHA-256 hex digest for a profile PIN without external crypto crates.
-fn hash_pin(profile_id: u64, pin: &str) -> String {
-    let input = format!("pocketledger:v1:{profile_id}:{pin}");
+/// Computes a lowercase hex-encoded SHA-256 digest without external crypto crates.
+pub(crate) fn sha256_hex(input: &str) -> String {
     let digest = sha256(input.as_bytes());
     let mut hex = String::with_capacity(64);
     for byte in digest {
         hex.push_str(&format!("{byte:02x}"));
     }
     hex
+}
+
+/// Computes a salted SHA-256 hex digest for a profile PIN without external crypto crates.
+fn hash_pin(profile_id: u64, pin: &str) -> String {
+    sha256_hex(&format!("pocketledger:v1:{profile_id}:{pin}"))
 }
 
 fn sha256(data: &[u8]) -> [u8; 32] {
