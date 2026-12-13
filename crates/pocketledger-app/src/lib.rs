@@ -2,7 +2,9 @@
 mod android_bridge;
 mod biometric;
 
-use directories::{ProjectDirs, UserDirs};
+use directories::ProjectDirs;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use directories::UserDirs;
 use pocketledger_core::{
     available_months, backup_json_string, build_month_calendar, compute_category_breakdown,
     compute_monthly_trend, compute_summary, export_csv, filtered_transactions,

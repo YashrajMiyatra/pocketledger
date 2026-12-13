@@ -25,7 +25,7 @@ else
   RUST_TARGET="aarch64-apple-ios-sim"
 fi
 
-CARGO_FLAGS=(-p pocketledger-app --lib --target "${RUST_TARGET}")
+CARGO_FLAGS=(-p pocketledger-app --lib --crate-type staticlib --target "${RUST_TARGET}")
 PROFILE_DIR="debug"
 if [[ "${CONFIG}" == "Release" ]]; then
   CARGO_FLAGS+=(--release)
@@ -33,7 +33,7 @@ if [[ "${CONFIG}" == "Release" ]]; then
 fi
 
 echo "Building pocketledger-app for ${RUST_TARGET} (${PROFILE_DIR})..."
-cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" "${CARGO_FLAGS[@]}"
+cargo rustc --manifest-path "${REPO_ROOT}/Cargo.toml" "${CARGO_FLAGS[@]}"
 
 LIB_SRC="${REPO_ROOT}/target/${RUST_TARGET}/${PROFILE_DIR}/libpocketledger_app.a"
 cp -f "${LIB_SRC}" "${OUT_DIR}/libpocketledger_app.a"
