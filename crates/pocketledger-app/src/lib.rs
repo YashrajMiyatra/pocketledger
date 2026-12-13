@@ -1,7 +1,10 @@
 #[cfg(target_os = "android")]
-mod android_share;
+mod android_bridge;
+mod biometric;
 
-use directories::{ProjectDirs, UserDirs};
+use directories::ProjectDirs;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use directories::UserDirs;
 use pocketledger_core::{
     available_months, backup_json_string, build_month_calendar, compute_category_breakdown,
     compute_monthly_trend, compute_summary, export_csv, filtered_transactions,
@@ -119,6 +122,21 @@ impl AppController {
         self.profiles.save(&self.data_dir).map_err(|e| e.to_string())
     }
 
+    fn toggle_active_biometric(&mut self) -> Result<bool, String> {
+        let next = !self
+            .profiles
+            .profile_biometric_enabled(self.profiles.active_profile_id);
+        self.profiles.set_active_profile_biometric(next)?;
+        self.profiles.save(&self.data_dir).map_err(|e| e.to_string())?;
+        Ok(next)
+    }
+
+    fn lock_active_profile(&mut self) {
+        if self.profiles.profile_has_pin(self.profiles.active_profile_id) {
+            self.unlocked_profile_id = None;
+        }
+    }
+
     fn unlock_active_profile(&mut self, pin: &str) -> bool {
         let id = self.profiles.active_profile_id;
         if self.profiles.verify_profile_pin(id, pin) {
@@ -126,6 +144,13 @@ impl AppController {
             true
         } else {
             false
+        }
+    }
+
+    fn unlock_active_by_biometric(&mut self) {
+        let id = self.profiles.active_profile_id;
+        if self.profiles.profile_has_pin(id) {
+            self.unlocked_profile_id = Some(id);
         }
     }
 
@@ -527,7 +552,14 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
     // Settings, profiles & chips
     ui.set_profile_chips(build_profile_chips(&ctrl.profiles));
     ui.set_rename_profile_input(SharedString::from(active_profile_name.as_str()));
-    ui.set_active_profile_has_pin(ctrl.profiles.profile_has_pin(ctrl.profiles.active_profile_id));
+    let active_id = ctrl.profiles.active_profile_id;
+    ui.set_active_profile_has_pin(ctrl.profiles.profile_has_pin(active_id));
+    ui.set_active_profile_biometric(ctrl.profiles.profile_biometric_enabled(active_id));
+    #[cfg(target_os = "android")]
+    let bio_avail = biometric::is_available(ctrl.android_app.as_ref());
+    #[cfg(not(target_os = "android"))]
+    let bio_avail = biometric::is_available(None);
+    ui.set_biometric_available(bio_avail);
     ui.set_is_profile_locked(ctrl.is_locked());
     ui.set_can_delete_profile(ctrl.profiles.profiles.len() > 1);
     ui.set_currency_chips(build_currency_chips(cur));
@@ -570,7 +602,7 @@ fn share_exported_payload(
 ) -> String {
     #[cfg(target_os = "android")]
     if let Some(app) = _ctrl.android_app.as_ref() {
-        return match android_share::share_and_save_file(app, _file_name, _mime_type, _payload) {
+        return match android_bridge::share_and_save_file(app, _file_name, _mime_type, _payload) {
             Ok(status) => format!("{prefix}. {status}"),
             Err(err) => format!("{prefix} internally ({err})"),
         };
@@ -1142,6 +1174,47 @@ fn build_ui_with_android_app(
     {
         let ctrl = Rc::clone(&controller);
         let ui_weak = ui.as_weak();
+        ui.on_toggle_profile_biometric(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            match c.toggle_active_biometric() {
+                Ok(enabled) => {
+                    ui.set_settings_feedback_error(false);
+                    let msg = if enabled {
+                        "Enabled biometric unlock (Fingerprint / Face ID)."
+                    } else {
+                        "Disabled biometric unlock."
+                    };
+                    ui.set_settings_feedback(SharedString::from(msg));
+                    sync_ui(&ui, &c);
+                }
+                Err(err) => {
+                    ui.set_settings_feedback_error(true);
+                    ui.set_settings_feedback(SharedString::from(err));
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_lock_active_profile(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            c.lock_active_profile();
+            ui.set_unlock_pin_input(SharedString::from(""));
+            ui.set_unlock_error(SharedString::from(""));
+            ui.set_biometric_busy(false);
+            sync_ui(&ui, &c);
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
         ui.on_unlock_active_profile(move || {
             let Some(ui) = ui_weak.upgrade() else {
                 return;
@@ -1154,6 +1227,60 @@ fn build_ui_with_android_app(
                 sync_ui(&ui, &c);
             } else {
                 ui.set_unlock_error(SharedString::from("Incorrect PIN. Try again."));
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_biometric_unlock_requested(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let c = ctrl.borrow();
+            let profile_name = c.profiles.active_profile().name.clone();
+            #[cfg(target_os = "android")]
+            let android_app = c.android_app.clone();
+            drop(c);
+
+            ui.set_biometric_busy(true);
+            ui.set_unlock_error(SharedString::from(""));
+
+            let ui_for_thread = ui_weak.clone();
+            std::thread::spawn(move || {
+                #[cfg(target_os = "android")]
+                let res = biometric::authenticate_blocking(android_app.as_ref(), &profile_name);
+                #[cfg(not(target_os = "android"))]
+                let res = biometric::authenticate_blocking(None, &profile_name);
+
+                let (ok, err_msg) = match res {
+                    Ok(()) => (true, String::new()),
+                    Err(err) => (false, err),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_for_thread.upgrade() {
+                        ui.invoke_complete_biometric_unlock(ok, SharedString::from(err_msg));
+                    }
+                });
+            });
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_complete_biometric_unlock(move |ok, err_msg| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            ui.set_biometric_busy(false);
+            if ok {
+                let mut c = ctrl.borrow_mut();
+                c.unlock_active_by_biometric();
+                ui.set_unlock_pin_input(SharedString::from(""));
+                ui.set_unlock_error(SharedString::from(""));
+                sync_ui(&ui, &c);
+            } else {
+                ui.set_unlock_error(err_msg);
             }
         });
     }
@@ -1640,6 +1767,11 @@ mod tests {
 
         ctrl.set_active_pin("4321").unwrap();
         assert!(!ctrl.is_locked()); // setting PIN leaves current session unlocked
+        assert!(ctrl.toggle_active_biometric().unwrap());
+        ctrl.lock_active_profile();
+        assert!(ctrl.is_locked());
+        ctrl.unlock_active_by_biometric();
+        assert!(!ctrl.is_locked());
 
         // Reloading from disk requires unlock
         let mut reloaded = AppController::new(dir.clone()).unwrap();
