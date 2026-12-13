@@ -680,6 +680,33 @@ impl LedgerSnapshot {
         added
     }
 
+    /// Lists active recurring transaction templates ordered by next due date ascending.
+    pub fn active_recurring(&self) -> Vec<&Transaction> {
+        let mut active: Vec<&Transaction> = self
+            .transactions
+            .iter()
+            .filter(|tx| tx.recurrence != Recurrence::None && tx.next_due_date.is_some())
+            .collect();
+        active.sort_by(|a, b| {
+            a.next_due_date
+                .cmp(&b.next_due_date)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        active
+    }
+
+    /// Stops future automatic generation for the given recurring transaction.
+    pub fn stop_recurrence(&mut self, id: u64) -> Result<(), String> {
+        let tx = self
+            .transactions
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or_else(|| format!("Transaction #{id} was not found."))?;
+        tx.recurrence = Recurrence::None;
+        tx.next_due_date = None;
+        Ok(())
+    }
+
     pub fn get_transaction(&self, id: u64) -> Option<&Transaction> {
         self.transactions.iter().find(|tx| tx.id == id)
     }

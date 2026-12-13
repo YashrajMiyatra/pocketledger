@@ -8,6 +8,7 @@
 - [x] **Profile PIN lock & inline rename (`#5`, `#6`)**: Salted SHA-256 PIN lock screen & inline rename in Settings.
 - [x] **Interactive calendar picker & spending breakdown (`#7`)**: 6×7 calendar popup & segmented Overview bar.
 - [x] **Backup/Restore, Cashflow Trend & Savings Goals**: Full JSON backup/restore, CSV import, 4-month Overview trend chart, and Savings Goals tracker.
+- [x] **Recurring Schedules Manager & Category Filter**: View active Weekly/Monthly schedules with 1-tap `Stop` / `Check Due`, plus horizontal Activity category chips and tappable Overview category bars.
 
 ## Upcoming Ideas
 - **Custom user categories & category icons**: Create, rename, and color-code custom spending categories beyond the built-in 10.

@@ -62,6 +62,18 @@ export struct SavingsGoalItem {
     completed: bool,
 }
 
+export struct RecurringItem {
+    id: int,
+    title: string,
+    category-label: string,
+    category-tag: string,
+    category-color: color,
+    recurrence-label: string,
+    next-due-date: string,
+    amount-text: string,
+    is-income: bool,
+}
+
 export component InputBox inherits Rectangle {
     in property <string> placeholder: "";
     in-out property <string> text: "";

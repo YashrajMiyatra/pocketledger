@@ -5,10 +5,10 @@ use directories::{ProjectDirs, UserDirs};
 use pocketledger_core::{
     available_months, backup_json_string, build_month_calendar, compute_category_breakdown,
     compute_monthly_trend, compute_summary, export_csv, filtered_transactions,
-    import_csv_into_snapshot, load_or_seed, restore_snapshot_json, save_atomic,
-    seed_demo_snapshot, shift_iso_date_days, step_year_month, today_iso_date, Category, Currency,
-    KindFilter, LedgerSnapshot, NewTransactionInput, ProfileRegistry, Recurrence, Transaction,
-    TransactionKind,
+    filtered_transactions_with_category, import_csv_into_snapshot, load_or_seed,
+    restore_snapshot_json, save_atomic, seed_demo_snapshot, shift_iso_date_days, step_year_month,
+    today_iso_date, Category, Currency, KindFilter, LedgerSnapshot, NewTransactionInput,
+    ProfileRegistry, Recurrence, Transaction, TransactionKind,
 };
 use slint::{Color, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -27,6 +27,7 @@ struct AppController {
     period_idx: usize,
     search_query: String,
     kind_filter: KindFilter,
+    category_filter: Option<Category>,
     last_deleted: Option<Transaction>,
     unlocked_profile_id: Option<u64>,
     cal_year: i32,
@@ -55,6 +56,7 @@ impl AppController {
             period_idx: 0,
             search_query: String::new(),
             kind_filter: KindFilter::All,
+            category_filter: None,
             last_deleted: None,
             unlocked_profile_id: None,
             cal_year,
@@ -81,6 +83,7 @@ impl AppController {
         self.last_deleted = None;
         self.search_query.clear();
         self.kind_filter = KindFilter::All;
+        self.category_filter = None;
         self.rebuild_periods(None);
         Ok(())
     }
@@ -286,6 +289,25 @@ fn build_currency_chips(active: Currency) -> ModelRc<OptionChip> {
     ModelRc::new(VecModel::from(chips))
 }
 
+fn build_activity_category_chips(selected: Option<Category>) -> ModelRc<OptionChip> {
+    let mut chips = Vec::with_capacity(Category::ALL.len() + 1);
+    chips.push(OptionChip {
+        index: -1,
+        label: SharedString::from("All Categories"),
+        selected: selected.is_none(),
+        accent: Color::from_rgb_u8(56, 189, 248),
+    });
+    for (idx, &cat) in Category::ALL.iter().enumerate() {
+        chips.push(OptionChip {
+            index: idx as i32,
+            label: SharedString::from(cat.label()),
+            selected: selected == Some(cat),
+            accent: color_from_rgb(cat.color_rgb()),
+        });
+    }
+    ModelRc::new(VecModel::from(chips))
+}
+
 fn build_category_chips(selected_idx: usize) -> ModelRc<OptionChip> {
     let chips: Vec<OptionChip> = Category::ALL
         .iter()
@@ -377,12 +399,19 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
     ui.set_recent_transactions(ModelRc::new(VecModel::from(recent)));
 
     // Activity tab filtered transactions
-    let filtered = filtered_transactions(
+    let filtered = filtered_transactions_with_category(
         &ctrl.ledger,
         period,
         ctrl.kind_filter,
+        ctrl.category_filter,
         &ctrl.search_query,
     );
+    ui.set_category_filter(
+        ctrl.category_filter
+            .map(|c| c.index() as i32)
+            .unwrap_or(-1),
+    );
+    ui.set_activity_category_chips(build_activity_category_chips(ctrl.category_filter));
     let filtered_net_minor: i64 = filtered.iter().fold(0i64, |acc, tx| match tx.kind {
         TransactionKind::Income => acc.saturating_add(tx.amount_minor),
         TransactionKind::Expense => acc.saturating_sub(tx.amount_minor),
@@ -472,6 +501,28 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
         })
         .collect();
     ui.set_savings_goals(ModelRc::new(VecModel::from(goal_items)));
+
+    // Active recurring schedules
+    let recurring_items: Vec<RecurringItem> = ctrl
+        .ledger
+        .active_recurring()
+        .into_iter()
+        .map(|tx| {
+            let is_income = tx.kind == TransactionKind::Income;
+            RecurringItem {
+                id: tx.id as i32,
+                title: SharedString::from(tx.title.as_str()),
+                category_label: SharedString::from(tx.category.label()),
+                category_tag: SharedString::from(tx.category.short_tag()),
+                category_color: color_from_rgb(tx.category.color_rgb()),
+                recurrence_label: SharedString::from(tx.recurrence.label()),
+                next_due_date: SharedString::from(tx.next_due_date.as_deref().unwrap_or("")),
+                amount_text: SharedString::from(cur.format_signed_minor(tx.amount_minor, tx.kind)),
+                is_income,
+            }
+        })
+        .collect();
+    ui.set_recurring_items(ModelRc::new(VecModel::from(recurring_items)));
 
     // Settings, profiles & chips
     ui.set_profile_chips(build_profile_chips(&ctrl.profiles));
@@ -610,6 +661,77 @@ fn build_ui_with_android_app(
             let mut c = ctrl.borrow_mut();
             c.kind_filter = KindFilter::from_index(kind);
             if let Some(ui) = ui_weak.upgrade() {
+                sync_ui(&ui, &c);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_category_filter_changed(move |cat_idx| {
+            let mut c = ctrl.borrow_mut();
+            c.category_filter = if cat_idx >= 0 {
+                Some(Category::from_index(cat_idx as usize))
+            } else {
+                None
+            };
+            if let Some(ui) = ui_weak.upgrade() {
+                sync_ui(&ui, &c);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_open_category_activity(move |cat_idx| {
+            let mut c = ctrl.borrow_mut();
+            c.category_filter = if cat_idx >= 0 {
+                Some(Category::from_index(cat_idx as usize))
+            } else {
+                None
+            };
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_active_tab(1);
+                sync_ui(&ui, &c);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_stop_recurring(move |id| {
+            if id < 0 {
+                return;
+            }
+            let mut c = ctrl.borrow_mut();
+            if c.ledger.stop_recurrence(id as u64).is_ok() {
+                let _ = c.persist();
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_goal_feedback_error(false);
+                    ui.set_goal_feedback(SharedString::from("Stopped recurring schedule."));
+                    sync_ui(&ui, &c);
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_run_due_recurring(move || {
+            let mut c = ctrl.borrow_mut();
+            let generated = c.ledger.materialize_recurring(&today_iso_date());
+            if generated > 0 {
+                let _ = c.persist();
+                c.rebuild_periods(None);
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_goal_feedback_error(false);
+                let msg = if generated > 0 {
+                    format!("Posted {generated} due recurring entry(s).")
+                } else {
+                    "All recurring schedules are up to date.".to_string()
+                };
+                ui.set_goal_feedback(SharedString::from(msg));
                 sync_ui(&ui, &c);
             }
         });
@@ -1553,6 +1675,22 @@ mod tests {
             restore_snapshot_json(&std::fs::read_to_string(&backup_path).unwrap()).unwrap();
         assert!(!restored.transactions.is_empty());
         assert!(restored.savings_goals.iter().any(|g| g.name == "Laptop" && g.saved_minor == 35_000));
+        ctrl.ledger = restored;
+        ctrl.rebuild_periods(None);
+
+        // Verify category filter & stopping a recurring rule
+        ctrl.category_filter = Some(Category::Housing);
+        let housing_rows = filtered_transactions_with_category(
+            &ctrl.ledger,
+            ctrl.current_period(),
+            ctrl.kind_filter,
+            ctrl.category_filter,
+            &ctrl.search_query,
+        );
+        assert!(housing_rows.iter().all(|tx| tx.category == Category::Housing));
+        let active_rec_id = ctrl.ledger.active_recurring()[0].id;
+        ctrl.ledger.stop_recurrence(active_rec_id).unwrap();
+        assert!(ctrl.ledger.active_recurring().iter().all(|tx| tx.id != active_rec_id));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

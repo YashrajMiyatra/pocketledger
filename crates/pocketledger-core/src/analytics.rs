@@ -56,11 +56,12 @@ pub fn available_months(snapshot: &LedgerSnapshot) -> Vec<String> {
     months.into_iter().rev().collect()
 }
 
-/// Filters transactions by optional `YYYY-MM` month, transaction kind, and case-insensitive search text.
-pub fn filtered_transactions<'a>(
+/// Filters transactions by optional `YYYY-MM` month, transaction kind, category, and search text.
+pub fn filtered_transactions_with_category<'a>(
     snapshot: &'a LedgerSnapshot,
     month_filter: Option<&str>,
     kind_filter: KindFilter,
+    category_filter: Option<Category>,
     search: &str,
 ) -> Vec<&'a Transaction> {
     let needle = search.trim().to_lowercase();
@@ -86,6 +87,11 @@ pub fn filtered_transactions<'a>(
                     }
                 }
             }
+            if let Some(cat) = category_filter {
+                if tx.category != cat {
+                    return false;
+                }
+            }
             if !needle.is_empty() {
                 let hay_title = tx.title.to_lowercase();
                 let hay_note = tx.note.to_lowercase();
@@ -100,6 +106,16 @@ pub fn filtered_transactions<'a>(
             true
         })
         .collect()
+}
+
+/// Filters transactions by optional `YYYY-MM` month, transaction kind, and case-insensitive search text.
+pub fn filtered_transactions<'a>(
+    snapshot: &'a LedgerSnapshot,
+    month_filter: Option<&str>,
+    kind_filter: KindFilter,
+    search: &str,
+) -> Vec<&'a Transaction> {
+    filtered_transactions_with_category(snapshot, month_filter, kind_filter, None, search)
 }
 
 /// Computes income, expense, net balance, and overall budget utilization for a month (or all time if `None`).
