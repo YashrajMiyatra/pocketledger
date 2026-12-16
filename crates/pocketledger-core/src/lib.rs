@@ -10,7 +10,7 @@ pub use analytics::{
     filtered_transactions_with_filter, CategoryBreakdownItem, CategoryFilter, KindFilter,
     LedgerSummary, MonthlyTrendPoint,
 };
-pub use db::{AccountRecord, GoogleAuthConfig, PocketDb, ThemeMode};
+pub use db::{AccountRecord, ActivitySort, GoogleAuthConfig, PocketDb, ThemeMode};
 pub use model::{
     build_month_calendar, default_category_budgets, parse_non_negative_minor, parse_positive_minor,
     shift_iso_date_days, step_year_month, today_iso_date, validate_iso_date, BudgetRule,
@@ -520,13 +520,22 @@ mod tests {
         let db = PocketDb::open_or_migrate(&dir).unwrap();
         assert_eq!(db.theme_mode().unwrap(), ThemeMode::System);
         assert!(!db.hide_balances().unwrap());
+        assert!(!db.compact_mode().unwrap());
+        assert!(db.show_overview_charts().unwrap());
+        assert_eq!(db.activity_sort().unwrap(), ActivitySort::Newest);
 
         db.set_theme_mode(ThemeMode::Light).unwrap();
         db.set_hide_balances(true).unwrap();
+        db.set_compact_mode(true).unwrap();
+        db.set_show_overview_charts(false).unwrap();
+        db.set_activity_sort(ActivitySort::Highest).unwrap();
 
         let reopened = PocketDb::open_or_migrate(&dir).unwrap();
         assert_eq!(reopened.theme_mode().unwrap(), ThemeMode::Light);
         assert!(reopened.hide_balances().unwrap());
+        assert!(reopened.compact_mode().unwrap());
+        assert!(!reopened.show_overview_charts().unwrap());
+        assert_eq!(reopened.activity_sort().unwrap(), ActivitySort::Highest);
 
         reopened.set_theme_mode(ThemeMode::Dark).unwrap();
         assert_eq!(reopened.theme_mode().unwrap(), ThemeMode::Dark);

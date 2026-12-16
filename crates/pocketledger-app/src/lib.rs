@@ -10,7 +10,7 @@ use pocketledger_core::{
     compute_monthly_trend, compute_summary, export_csv, filtered_transactions,
     filtered_transactions_with_filter, import_csv_into_snapshot, restore_snapshot_json,
     seed_demo_snapshot, shift_iso_date_days, step_year_month, today_iso_date, AccountRecord,
-    Category, CategoryFilter, Currency, CustomCategory, GoogleAuthConfig, KindFilter,
+    ActivitySort, Category, CategoryFilter, Currency, CustomCategory, GoogleAuthConfig, KindFilter,
     LedgerSnapshot, NewTransactionInput, PocketDb, ProfileRegistry, Recurrence, ThemeMode,
     Transaction, TransactionKind, CATEGORY_COLOR_PALETTE,
 };
@@ -38,6 +38,9 @@ struct AppController {
     unlocked_profile_id: Option<u64>,
     theme_mode: ThemeMode,
     hide_balances: bool,
+    compact_mode: bool,
+    show_overview_charts: bool,
+    activity_sort: ActivitySort,
     cal_year: i32,
     cal_month: u32,
     #[cfg(target_os = "android")]
@@ -51,6 +54,9 @@ impl AppController {
         let profiles = db.load_profiles().map_err(|e| e.to_string())?;
         let theme_mode = db.theme_mode().map_err(|e| e.to_string())?;
         let hide_balances = db.hide_balances().map_err(|e| e.to_string())?;
+        let compact_mode = db.compact_mode().map_err(|e| e.to_string())?;
+        let show_overview_charts = db.show_overview_charts().map_err(|e| e.to_string())?;
+        let activity_sort = db.activity_sort().map_err(|e| e.to_string())?;
         let storage_path = db.path().to_path_buf();
         let export_path = default_export_path(&data_dir);
         let mut ledger = db
@@ -77,6 +83,9 @@ impl AppController {
             unlocked_profile_id: None,
             theme_mode,
             hide_balances,
+            compact_mode,
+            show_overview_charts,
+            activity_sort,
             cal_year,
             cal_month,
             #[cfg(target_os = "android")]
@@ -562,13 +571,22 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
     ui.set_recent_transactions(ModelRc::new(VecModel::from(recent)));
 
     // Activity tab filtered transactions
-    let filtered = filtered_transactions_with_filter(
+    let mut filtered = filtered_transactions_with_filter(
         &ctrl.ledger,
         period,
         ctrl.kind_filter,
         &ctrl.category_filter,
         &ctrl.search_query,
     );
+    match ctrl.activity_sort {
+        ActivitySort::Newest => {}
+        ActivitySort::Highest => {
+            filtered.sort_by(|a, b| b.amount_minor.cmp(&a.amount_minor).then_with(|| b.date.cmp(&a.date)));
+        }
+        ActivitySort::Oldest => {
+            filtered.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.id.cmp(&b.id)));
+        }
+    }
     ui.set_category_filter(category_filter_index(&ctrl.ledger, &ctrl.category_filter));
     ui.set_activity_category_chips(build_activity_category_chips(
         &ctrl.ledger,
@@ -727,14 +745,22 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
         Some(acc) => {
             ui.set_is_account_signed_in(true);
             let tag = if acc.provider == "google" { "Google" } else { "Email" };
-            ui.set_active_account_label(SharedString::from(format!(
-                "{} ({} · {tag})",
-                acc.name, acc.email
-            )));
+            let initial = acc
+                .name
+                .trim()
+                .chars()
+                .next()
+                .map(|c| c.to_ascii_uppercase().to_string())
+                .unwrap_or_else(|| "U".to_string());
+            ui.set_account_avatar_tag(SharedString::from(initial));
+            ui.set_active_account_label(SharedString::from(acc.name.as_str()));
+            ui.set_account_subtitle_text(SharedString::from(format!("{} · {tag}", acc.email)));
         }
         None => {
             ui.set_is_account_signed_in(false);
-            ui.set_active_account_label(SharedString::from("Guest Mode (Local SQLite)"));
+            ui.set_account_avatar_tag(SharedString::from("G"));
+            ui.set_active_account_label(SharedString::from("Guest Mode"));
+            ui.set_account_subtitle_text(SharedString::from("Local SQLite · Offline session"));
         }
     }
     if let Ok((acc_count, tx_count)) = ctrl.db.stats_summary() {
@@ -761,6 +787,9 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
     ui.set_storage_path_text(SharedString::from(ctrl.storage_path.display().to_string()));
     ui.set_theme_mode(ctrl.theme_mode.index());
     ui.set_hide_balances(ctrl.hide_balances);
+    ui.set_compact_mode(ctrl.compact_mode);
+    ui.set_show_overview_charts(ctrl.show_overview_charts);
+    ui.set_activity_sort(ctrl.activity_sort.index());
     ui.global::<Palette>()
         .set_theme_mode(ctrl.theme_mode.index());
     #[cfg(target_os = "android")]
@@ -1106,29 +1135,47 @@ fn build_ui_with_android_app(
     }
 
     // Add / Edit Transaction modal & calendar picker
+    fn open_new_tx_modal(ui: &MainWindow, c: &mut AppController, is_income: bool) {
+        let today = today_iso_date();
+        let (y, m) = parse_year_month(&today);
+        c.cal_year = y;
+        c.cal_month = m;
+        let default_cat = if is_income {
+            Category::Salary
+        } else {
+            Category::Food
+        };
+        ui.set_editing_tx_id(-1);
+        ui.set_form_is_income(is_income);
+        ui.set_form_title(SharedString::from(""));
+        ui.set_form_amount(SharedString::from(""));
+        ui.set_form_date(SharedString::from(today));
+        ui.set_form_note(SharedString::from(""));
+        ui.set_form_error(SharedString::from(""));
+        ui.set_form_recurrence(0);
+        ui.set_form_category_index(default_cat.index() as i32);
+        ui.set_form_category_chips(build_category_chips(&c.ledger, default_cat.index()));
+        ui.set_show_calendar_picker(false);
+        sync_calendar(ui, c);
+        ui.set_show_add_modal(true);
+    }
     {
         let ui_weak = ui.as_weak();
         let ctrl = Rc::clone(&controller);
         ui.on_open_add_modal(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                let today = today_iso_date();
-                let (y, m) = parse_year_month(&today);
                 let mut c = ctrl.borrow_mut();
-                c.cal_year = y;
-                c.cal_month = m;
-                ui.set_editing_tx_id(-1);
-                ui.set_form_is_income(false);
-                ui.set_form_title(SharedString::from(""));
-                ui.set_form_amount(SharedString::from(""));
-                ui.set_form_date(SharedString::from(today));
-                ui.set_form_note(SharedString::from(""));
-                ui.set_form_error(SharedString::from(""));
-                ui.set_form_recurrence(0);
-                ui.set_form_category_index(Category::Food.index() as i32);
-                ui.set_form_category_chips(build_category_chips(&c.ledger, Category::Food.index()));
-                ui.set_show_calendar_picker(false);
-                sync_calendar(&ui, &c);
-                ui.set_show_add_modal(true);
+                open_new_tx_modal(&ui, &mut c, false);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let ctrl = Rc::clone(&controller);
+        ui.on_open_add_modal_with_kind(move |is_income| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                open_new_tx_modal(&ui, &mut c, is_income);
             }
         });
     }
@@ -1699,6 +1746,62 @@ fn build_ui_with_android_app(
             let mut c = ctrl.borrow_mut();
             c.hide_balances = !c.hide_balances;
             let _ = c.db.set_hide_balances(c.hide_balances);
+            sync_ui(&ui, &c);
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_compact_mode(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            c.compact_mode = !c.compact_mode;
+            let _ = c.db.set_compact_mode(c.compact_mode);
+            ui.set_settings_feedback_error(false);
+            ui.set_settings_feedback(SharedString::from(if c.compact_mode {
+                "Row view set to Compact."
+            } else {
+                "Row view set to Comfortable."
+            }));
+            sync_ui(&ui, &c);
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_overview_charts(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            c.show_overview_charts = !c.show_overview_charts;
+            let _ = c.db.set_show_overview_charts(c.show_overview_charts);
+            ui.set_settings_feedback_error(false);
+            ui.set_settings_feedback(SharedString::from(if c.show_overview_charts {
+                "Overview charts shown."
+            } else {
+                "Overview charts hidden."
+            }));
+            sync_ui(&ui, &c);
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_select_activity_sort(move |sort_idx| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            c.activity_sort = ActivitySort::from_index(sort_idx);
+            let _ = c.db.set_activity_sort(c.activity_sort);
+            ui.set_settings_feedback_error(false);
+            ui.set_settings_feedback(SharedString::from(format!(
+                "Activity sorted by {}.",
+                c.activity_sort.label()
+            )));
             sync_ui(&ui, &c);
         });
     }
@@ -2313,15 +2416,29 @@ mod tests {
         let mut ctrl = AppController::new(dir.clone()).unwrap();
         assert_eq!(ctrl.theme_mode, ThemeMode::System);
         assert!(!ctrl.hide_balances);
+        assert!(!ctrl.compact_mode);
+        assert!(ctrl.show_overview_charts);
+        assert_eq!(ctrl.activity_sort, ActivitySort::Newest);
 
         ctrl.theme_mode = ThemeMode::Light;
         ctrl.db.set_theme_mode(ctrl.theme_mode).unwrap();
         ctrl.hide_balances = true;
         ctrl.db.set_hide_balances(ctrl.hide_balances).unwrap();
+        ctrl.compact_mode = true;
+        ctrl.db.set_compact_mode(ctrl.compact_mode).unwrap();
+        ctrl.show_overview_charts = false;
+        ctrl.db
+            .set_show_overview_charts(ctrl.show_overview_charts)
+            .unwrap();
+        ctrl.activity_sort = ActivitySort::Highest;
+        ctrl.db.set_activity_sort(ctrl.activity_sort).unwrap();
 
         let reloaded = AppController::new(dir.clone()).unwrap();
         assert_eq!(reloaded.theme_mode, ThemeMode::Light);
         assert!(reloaded.hide_balances);
+        assert!(reloaded.compact_mode);
+        assert!(!reloaded.show_overview_charts);
+        assert_eq!(reloaded.activity_sort, ActivitySort::Highest);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

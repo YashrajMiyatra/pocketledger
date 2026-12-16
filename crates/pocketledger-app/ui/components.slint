@@ -149,11 +149,12 @@ export component PillButton inherits Rectangle {
 export component TxRow inherits Rectangle {
     in property <TxItem> item;
     in property <bool> allow-delete: true;
+    in property <bool> compact: false;
     callback row-clicked(int);
     callback delete-clicked(int);
 
-    height: item.note == "" ? 64px : 78px;
-    border-radius: 14px;
+    height: root.compact ? 50px : (item.note == "" ? 64px : 78px);
+    border-radius: root.compact ? 11px : 14px;
     background: row-touch.pressed ? Palette.bg-card-alt : Palette.bg-card;
     border-width: 1px;
     border-color: Palette.border-subtle;
@@ -165,8 +166,8 @@ export component TxRow inherits Rectangle {
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 10px;
-        padding-top: 10px;
-        padding-bottom: 10px;
+        padding-top: root.compact ? 6px : 10px;
+        padding-bottom: root.compact ? 6px : 10px;
         spacing: 10px;
         alignment: space-between;
 
@@ -175,9 +176,9 @@ export component TxRow inherits Rectangle {
             horizontal-stretch: 1;
 
             Rectangle {
-                width: 38px;
-                height: 38px;
-                border-radius: 10px;
+                width: root.compact ? 32px : 38px;
+                height: root.compact ? 32px : 38px;
+                border-radius: root.compact ? 8px : 10px;
                 background: item.category-color.with-alpha(0.18);
                 border-width: 1px;
                 border-color: item.category-color.with-alpha(0.45);
@@ -185,7 +186,7 @@ export component TxRow inherits Rectangle {
                 Text {
                     text: item.category-tag;
                     color: item.category-color;
-                    font-size: 12px;
+                    font-size: root.compact ? 11px : 12px;
                     font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -193,14 +194,14 @@ export component TxRow inherits Rectangle {
             }
 
             VerticalLayout {
-                spacing: 2px;
+                spacing: root.compact ? 1px : 2px;
                 alignment: center;
                 horizontal-stretch: 1;
 
                 Text {
                     text: item.title;
                     color: Palette.text-primary;
-                    font-size: 14px;
+                    font-size: root.compact ? 13px : 14px;
                     font-weight: 600;
                     overflow: elide;
                 }
@@ -208,11 +209,11 @@ export component TxRow inherits Rectangle {
                 Text {
                     text: item.category-label + " · " + item.date + (item.recurrence-label != "" ? " · " + item.recurrence-label : "");
                     color: Palette.text-secondary;
-                    font-size: 11px;
+                    font-size: root.compact ? 10px : 11px;
                     overflow: elide;
                 }
 
-                if item.note != "": Text {
+                if !root.compact && item.note != "": Text {
                     text: item.note;
                     color: Palette.text-muted;
                     font-size: 11px;
