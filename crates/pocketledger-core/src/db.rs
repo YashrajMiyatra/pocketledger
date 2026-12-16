@@ -1,6 +1,6 @@
 use crate::model::{
-    default_category_budgets, today_iso_date, BudgetRule, Category, Currency, LedgerSnapshot,
-    Recurrence, SavingsGoal, Transaction, TransactionKind,
+    default_category_budgets, today_iso_date, BudgetRule, Category, Currency, CustomCategory,
+    LedgerSnapshot, Recurrence, SavingsGoal, Transaction, TransactionKind,
 };
 use crate::profiles::{sha256_hex, ProfileRegistry, UserProfile};
 use crate::storage::{load_or_seed, seed_demo_snapshot};
@@ -185,11 +185,26 @@ impl PocketDb {
                 PRIMARY KEY (profile_id, id),
                 FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS custom_categories (
+                id INTEGER NOT NULL,
+                profile_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                short_tag TEXT NOT NULL,
+                color_r INTEGER NOT NULL,
+                color_g INTEGER NOT NULL,
+                color_b INTEGER NOT NULL,
+                is_income INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (profile_id, id),
+                FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE
+            );
             ",
         )
         .map_err(to_io_err)?;
 
         let mut db = Self { path, conn };
+        db.ensure_column("profiles", "next_category_id", "INTEGER NOT NULL DEFAULT 1")?;
+        db.ensure_column("transactions", "custom_category", "TEXT")?;
+        db.ensure_column("category_budgets", "custom_category", "TEXT")?;
         let profile_count: i64 = db
             .conn
             .query_row("SELECT COUNT(*) FROM profiles", [], |r| r.get(0))
@@ -233,6 +248,27 @@ impl PocketDb {
         Ok(())
     }
 
+    fn ensure_column(&self, table: &str, column: &str, definition: &str) -> io::Result<()> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .map_err(to_io_err)?;
+        let cols: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(to_io_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(to_io_err)?;
+        if !cols.iter().any(|c| c == column) {
+            self.conn
+                .execute(
+                    &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
+                    [],
+                )
+                .map_err(to_io_err)?;
+        }
+        Ok(())
+    }
+
     fn set_meta(&self, key: &str, value: &str) -> io::Result<()> {
         self.conn
             .execute(
@@ -269,8 +305,8 @@ impl PocketDb {
     ) -> io::Result<()> {
         let tx = self.conn.transaction().map_err(to_io_err)?;
         tx.execute(
-            "INSERT INTO profiles (id, name, pin_hash, biometric_enabled, currency_code, overall_budget_minor, next_tx_id, next_goal_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO profiles (id, name, pin_hash, biometric_enabled, currency_code, overall_budget_minor, next_tx_id, next_goal_id, next_category_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(id) DO UPDATE SET
                name = excluded.name,
                pin_hash = excluded.pin_hash,
@@ -278,7 +314,8 @@ impl PocketDb {
                currency_code = excluded.currency_code,
                overall_budget_minor = excluded.overall_budget_minor,
                next_tx_id = excluded.next_tx_id,
-               next_goal_id = excluded.next_goal_id",
+               next_goal_id = excluded.next_goal_id,
+               next_category_id = excluded.next_category_id",
             params![
                 profile.id as i64,
                 profile.name,
@@ -288,6 +325,7 @@ impl PocketDb {
                 snapshot.overall_monthly_budget_minor,
                 snapshot.next_id as i64,
                 snapshot.next_goal_id as i64,
+                snapshot.next_category_id as i64,
             ],
         )
         .map_err(to_io_err)?;
@@ -307,8 +345,8 @@ impl PocketDb {
             .map_err(to_io_err)?;
         for entry in &snapshot.transactions {
             tx.execute(
-                "INSERT INTO transactions (id, profile_id, title, amount_minor, kind, category, date, note, recurrence, next_due_date)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                "INSERT INTO transactions (id, profile_id, title, amount_minor, kind, category, custom_category, date, note, recurrence, next_due_date)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     entry.id as i64,
                     pid,
@@ -316,6 +354,7 @@ impl PocketDb {
                     entry.amount_minor,
                     kind_to_str(entry.kind),
                     entry.category.label(),
+                    entry.custom_category,
                     entry.date,
                     entry.note,
                     recurrence_to_str(entry.recurrence),
@@ -332,9 +371,14 @@ impl PocketDb {
         .map_err(to_io_err)?;
         for rule in &snapshot.category_budgets {
             tx.execute(
-                "INSERT INTO category_budgets (profile_id, category, monthly_limit_minor)
-                 VALUES (?1, ?2, ?3)",
-                params![pid, rule.category.label(), rule.monthly_limit_minor],
+                "INSERT INTO category_budgets (profile_id, category, custom_category, monthly_limit_minor)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    pid,
+                    rule.key_label(),
+                    rule.custom_category,
+                    rule.monthly_limit_minor
+                ],
             )
             .map_err(to_io_err)?;
         }
@@ -352,6 +396,29 @@ impl PocketDb {
                     goal.target_minor,
                     goal.saved_minor,
                     goal.target_date,
+                ],
+            )
+            .map_err(to_io_err)?;
+        }
+
+        tx.execute(
+            "DELETE FROM custom_categories WHERE profile_id = ?1",
+            params![pid],
+        )
+        .map_err(to_io_err)?;
+        for cat in &snapshot.custom_categories {
+            tx.execute(
+                "INSERT INTO custom_categories (id, profile_id, name, short_tag, color_r, color_g, color_b, is_income)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    cat.id as i64,
+                    pid,
+                    cat.name,
+                    cat.short_tag,
+                    i64::from(cat.color_rgb.0),
+                    i64::from(cat.color_rgb.1),
+                    i64::from(cat.color_rgb.2),
+                    i64::from(cat.is_income),
                 ],
             )
             .map_err(to_io_err)?;
@@ -443,8 +510,8 @@ impl PocketDb {
             } else {
                 let seeded = seed_demo_snapshot();
                 tx.execute(
-                    "INSERT INTO profiles (id, name, pin_hash, biometric_enabled, currency_code, overall_budget_minor, next_tx_id, next_goal_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    "INSERT INTO profiles (id, name, pin_hash, biometric_enabled, currency_code, overall_budget_minor, next_tx_id, next_goal_id, next_category_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                     params![
                         profile.id as i64,
                         profile.name,
@@ -454,6 +521,7 @@ impl PocketDb {
                         seeded.overall_monthly_budget_minor,
                         seeded.next_id as i64,
                         seeded.next_goal_id as i64,
+                        seeded.next_category_id as i64,
                     ],
                 )
                 .map_err(to_io_err)?;
@@ -466,18 +534,18 @@ impl PocketDb {
 
     pub fn load_ledger(&mut self, profile_id: u64) -> io::Result<LedgerSnapshot> {
         let pid = profile_id as i64;
-        let meta: Option<(String, i64, i64, i64)> = self
+        let meta: Option<(String, i64, i64, i64, i64)> = self
             .conn
             .query_row(
-                "SELECT currency_code, overall_budget_minor, next_tx_id, next_goal_id
+                "SELECT currency_code, overall_budget_minor, next_tx_id, next_goal_id, next_category_id
                  FROM profiles WHERE id = ?1",
                 params![pid],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()
             .map_err(to_io_err)?;
 
-        let Some((currency_code, overall_budget_minor, next_tx_id, next_goal_id)) = meta else {
+        let Some((currency_code, overall_budget_minor, next_tx_id, next_goal_id, next_category_id)) = meta else {
             let seeded = seed_demo_snapshot();
             let fallback = UserProfile {
                 id: profile_id,
@@ -492,7 +560,7 @@ impl PocketDb {
         let mut tx_stmt = self
             .conn
             .prepare(
-                "SELECT id, title, amount_minor, kind, category, date, note, recurrence, next_due_date
+                "SELECT id, title, amount_minor, kind, category, custom_category, date, note, recurrence, next_due_date
                  FROM transactions WHERE profile_id = ?1 ORDER BY date DESC, id DESC",
             )
             .map_err(to_io_err)?;
@@ -501,17 +569,19 @@ impl PocketDb {
                 let id_raw: i64 = row.get(0)?;
                 let kind_s: String = row.get(3)?;
                 let cat_s: String = row.get(4)?;
-                let rec_s: String = row.get(7)?;
+                let custom_cat: Option<String> = row.get(5)?;
+                let rec_s: String = row.get(8)?;
                 Ok(Transaction {
                     id: id_raw.max(1) as u64,
                     title: row.get(1)?,
                     amount_minor: row.get(2)?,
                     kind: kind_from_str(&kind_s),
                     category: category_from_code(&cat_s),
-                    date: row.get(5)?,
-                    note: row.get(6)?,
+                    custom_category: custom_cat,
+                    date: row.get(6)?,
+                    note: row.get(7)?,
                     recurrence: recurrence_from_str(&rec_s),
-                    next_due_date: row.get(8)?,
+                    next_due_date: row.get(9)?,
                 })
             })
             .map_err(to_io_err)?;
@@ -523,15 +593,17 @@ impl PocketDb {
         let mut b_stmt = self
             .conn
             .prepare(
-                "SELECT category, monthly_limit_minor FROM category_budgets WHERE profile_id = ?1",
+                "SELECT category, custom_category, monthly_limit_minor FROM category_budgets WHERE profile_id = ?1",
             )
             .map_err(to_io_err)?;
         let b_rows = b_stmt
             .query_map(params![pid], |row| {
                 let cat_s: String = row.get(0)?;
+                let custom_cat: Option<String> = row.get(1)?;
                 Ok(BudgetRule {
                     category: category_from_code(&cat_s),
-                    monthly_limit_minor: row.get(1)?,
+                    custom_category: custom_cat,
+                    monthly_limit_minor: row.get(2)?,
                 })
             })
             .map_err(to_io_err)?;
@@ -567,6 +639,34 @@ impl PocketDb {
             savings_goals.push(row.map_err(to_io_err)?);
         }
 
+        let mut c_stmt = self
+            .conn
+            .prepare(
+                "SELECT id, name, short_tag, color_r, color_g, color_b, is_income
+                 FROM custom_categories WHERE profile_id = ?1 ORDER BY id ASC",
+            )
+            .map_err(to_io_err)?;
+        let c_rows = c_stmt
+            .query_map(params![pid], |row| {
+                let id_raw: i64 = row.get(0)?;
+                let r: i64 = row.get(3)?;
+                let g: i64 = row.get(4)?;
+                let b: i64 = row.get(5)?;
+                let inc: i64 = row.get(6)?;
+                Ok(CustomCategory {
+                    id: id_raw.max(1) as u64,
+                    name: row.get(1)?,
+                    short_tag: row.get(2)?,
+                    color_rgb: (r as u8, g as u8, b as u8),
+                    is_income: inc != 0,
+                })
+            })
+            .map_err(to_io_err)?;
+        let mut custom_categories = Vec::new();
+        for row in c_rows {
+            custom_categories.push(row.map_err(to_io_err)?);
+        }
+
         let mut snapshot = LedgerSnapshot {
             currency: currency_from_code(&currency_code),
             overall_monthly_budget_minor: overall_budget_minor,
@@ -575,6 +675,8 @@ impl PocketDb {
             next_id: next_tx_id.max(1) as u64,
             savings_goals,
             next_goal_id: next_goal_id.max(1) as u64,
+            custom_categories,
+            next_category_id: next_category_id.max(1) as u64,
         };
         snapshot.sort_transactions_desc();
         Ok(snapshot)
@@ -584,13 +686,14 @@ impl PocketDb {
         let tx = self.conn.transaction().map_err(to_io_err)?;
         tx.execute(
             "UPDATE profiles
-             SET currency_code = ?1, overall_budget_minor = ?2, next_tx_id = ?3, next_goal_id = ?4
-             WHERE id = ?5",
+             SET currency_code = ?1, overall_budget_minor = ?2, next_tx_id = ?3, next_goal_id = ?4, next_category_id = ?5
+             WHERE id = ?6",
             params![
                 snapshot.currency.code(),
                 snapshot.overall_monthly_budget_minor,
                 snapshot.next_id as i64,
                 snapshot.next_goal_id as i64,
+                snapshot.next_category_id as i64,
                 profile_id as i64,
             ],
         )

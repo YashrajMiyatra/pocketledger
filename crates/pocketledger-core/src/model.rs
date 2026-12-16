@@ -283,6 +283,46 @@ impl Category {
     }
 }
 
+pub const CATEGORY_COLOR_PALETTE: [(u8, u8, u8); 8] = [
+    (244, 63, 94),  // rose
+    (245, 158, 11), // amber
+    (16, 185, 129), // emerald
+    (56, 189, 248), // sky
+    (99, 102, 241), // indigo
+    (168, 85, 247), // purple
+    (236, 72, 153), // pink
+    (20, 184, 166), // teal
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomCategory {
+    pub id: u64,
+    pub name: String,
+    pub short_tag: String,
+    pub color_rgb: (u8, u8, u8),
+    #[serde(default)]
+    pub is_income: bool,
+}
+
+fn derive_short_tag(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().filter(|w| !w.is_empty()).collect();
+    if words.len() >= 2 {
+        let a = words[0].chars().next().unwrap_or('C');
+        let b = words[1].chars().next().unwrap_or('T');
+        return format!("{a}{b}").to_uppercase();
+    }
+    let letters: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .take(2)
+        .collect();
+    if letters.is_empty() {
+        "CT".to_string()
+    } else {
+        letters.to_uppercase()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Recurrence {
     #[default]
@@ -334,6 +374,9 @@ pub struct Transaction {
     pub amount_minor: i64,
     pub kind: TransactionKind,
     pub category: Category,
+    /// Optional custom category name; when `None`, uses built-in `category`.
+    #[serde(default)]
+    pub custom_category: Option<String>,
     /// ISO date string `YYYY-MM-DD`.
     pub date: String,
     pub note: String,
@@ -347,12 +390,42 @@ impl Transaction {
     pub fn month_key(&self) -> &str {
         self.date.get(0..7).unwrap_or("")
     }
+
+    pub fn resolved_category_meta<'a>(
+        &'a self,
+        custom_categories: &'a [CustomCategory],
+    ) -> (&'a str, &'a str, (u8, u8, u8)) {
+        if let Some(custom_name) = self.custom_category.as_deref() {
+            if let Some(found) = custom_categories
+                .iter()
+                .find(|c| c.name.eq_ignore_ascii_case(custom_name))
+            {
+                return (&found.name, &found.short_tag, found.color_rgb);
+            }
+            return (custom_name, "CT", (148, 163, 184));
+        }
+        (
+            self.category.label(),
+            self.category.short_tag(),
+            self.category.color_rgb(),
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BudgetRule {
     pub category: Category,
+    #[serde(default)]
+    pub custom_category: Option<String>,
     pub monthly_limit_minor: i64,
+}
+
+impl BudgetRule {
+    pub fn key_label(&self) -> &str {
+        self.custom_category
+            .as_deref()
+            .unwrap_or_else(|| self.category.label())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -390,6 +463,10 @@ pub struct LedgerSnapshot {
     pub savings_goals: Vec<SavingsGoal>,
     #[serde(default = "default_next_goal_id")]
     pub next_goal_id: u64,
+    #[serde(default)]
+    pub custom_categories: Vec<CustomCategory>,
+    #[serde(default = "default_next_goal_id")]
+    pub next_category_id: u64,
 }
 
 impl Default for LedgerSnapshot {
@@ -402,20 +479,22 @@ impl Default for LedgerSnapshot {
             next_id: 1,
             savings_goals: Vec::new(),
             next_goal_id: 1,
+            custom_categories: Vec::new(),
+            next_category_id: 1,
         }
     }
 }
 
 pub fn default_category_budgets() -> Vec<BudgetRule> {
     vec![
-        BudgetRule { category: Category::Food, monthly_limit_minor: 55_000 },
-        BudgetRule { category: Category::Housing, monthly_limit_minor: 120_000 },
-        BudgetRule { category: Category::Transport, monthly_limit_minor: 25_000 },
-        BudgetRule { category: Category::Utilities, monthly_limit_minor: 20_000 },
-        BudgetRule { category: Category::Shopping, monthly_limit_minor: 30_000 },
-        BudgetRule { category: Category::Health, monthly_limit_minor: 15_000 },
-        BudgetRule { category: Category::Entertainment, monthly_limit_minor: 18_000 },
-        BudgetRule { category: Category::Other, monthly_limit_minor: 15_000 },
+        BudgetRule { category: Category::Food, custom_category: None, monthly_limit_minor: 55_000 },
+        BudgetRule { category: Category::Housing, custom_category: None, monthly_limit_minor: 120_000 },
+        BudgetRule { category: Category::Transport, custom_category: None, monthly_limit_minor: 25_000 },
+        BudgetRule { category: Category::Utilities, custom_category: None, monthly_limit_minor: 20_000 },
+        BudgetRule { category: Category::Shopping, custom_category: None, monthly_limit_minor: 30_000 },
+        BudgetRule { category: Category::Health, custom_category: None, monthly_limit_minor: 15_000 },
+        BudgetRule { category: Category::Entertainment, custom_category: None, monthly_limit_minor: 18_000 },
+        BudgetRule { category: Category::Other, custom_category: None, monthly_limit_minor: 15_000 },
     ]
 }
 
@@ -599,6 +678,7 @@ impl LedgerSnapshot {
             amount_minor: fields.amount_minor,
             kind: fields.kind,
             category: fields.category,
+            custom_category: None,
             date: fields.date,
             note: fields.note,
             recurrence: fields.recurrence,
@@ -624,6 +704,7 @@ impl LedgerSnapshot {
         tx.amount_minor = fields.amount_minor;
         tx.kind = fields.kind;
         tx.category = fields.category;
+        tx.custom_category = None;
         tx.date = fields.date;
         tx.note = fields.note;
         tx.recurrence = fields.recurrence;
@@ -659,6 +740,7 @@ impl LedgerSnapshot {
                     amount_minor: tx.amount_minor,
                     kind: tx.kind,
                     category: tx.category,
+                    custom_category: tx.custom_category.clone(),
                     date: due_str.clone(),
                     note: tx.note.clone(),
                     recurrence: tx.recurrence,
@@ -732,15 +814,158 @@ impl LedgerSnapshot {
 
     pub fn set_category_budget(&mut self, category: Category, limit_raw: &str) -> Result<(), String> {
         let limit_minor = parse_positive_minor(limit_raw, self.currency)?;
-        if let Some(rule) = self.category_budgets.iter_mut().find(|r| r.category == category) {
+        if let Some(rule) = self
+            .category_budgets
+            .iter_mut()
+            .find(|r| r.custom_category.is_none() && r.category == category)
+        {
             rule.monthly_limit_minor = limit_minor;
         } else {
             self.category_budgets.push(BudgetRule {
                 category,
+                custom_category: None,
                 monthly_limit_minor: limit_minor,
             });
         }
         Ok(())
+    }
+
+    pub fn set_custom_category_budget(
+        &mut self,
+        custom_name: &str,
+        limit_raw: &str,
+    ) -> Result<(), String> {
+        let trimmed = custom_name.trim();
+        let limit_minor = parse_positive_minor(limit_raw, self.currency)?;
+        if let Some(rule) = self.category_budgets.iter_mut().find(|r| {
+            r.custom_category
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(trimmed))
+        }) {
+            rule.monthly_limit_minor = limit_minor;
+        } else {
+            self.category_budgets.push(BudgetRule {
+                category: Category::Other,
+                custom_category: Some(trimmed.to_string()),
+                monthly_limit_minor: limit_minor,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn set_transaction_custom_category(&mut self, id: u64, custom_name: Option<String>) {
+        if let Some(tx) = self.transactions.iter_mut().find(|t| t.id == id) {
+            if let Some(name) = custom_name {
+                tx.category = Category::Other;
+                tx.custom_category = Some(name);
+            } else {
+                tx.custom_category = None;
+            }
+        }
+    }
+
+    fn validate_custom_category_name(
+        &self,
+        raw_name: &str,
+        ignore_id: Option<u64>,
+    ) -> Result<String, String> {
+        let trimmed = raw_name.trim();
+        if trimmed.is_empty() {
+            return Err("Category name cannot be empty.".to_string());
+        }
+        if trimmed.chars().count() > 20 {
+            return Err("Category name must be 20 characters or fewer.".to_string());
+        }
+        let lower = trimmed.to_lowercase();
+        if Category::ALL
+            .iter()
+            .any(|c| c.label().to_lowercase() == lower)
+            || self
+                .custom_categories
+                .iter()
+                .any(|c| Some(c.id) != ignore_id && c.name.to_lowercase() == lower)
+        {
+            return Err(format!("Category '{trimmed}' already exists."));
+        }
+        Ok(trimmed.to_string())
+    }
+
+    pub fn add_custom_category(
+        &mut self,
+        raw_name: &str,
+        color_idx: usize,
+        is_income: bool,
+    ) -> Result<u64, String> {
+        let name = self.validate_custom_category_name(raw_name, None)?;
+        let id = self.next_category_id.max(1);
+        self.next_category_id = id + 1;
+        let short_tag = derive_short_tag(&name);
+        let color_rgb = CATEGORY_COLOR_PALETTE[color_idx % CATEGORY_COLOR_PALETTE.len()];
+        self.custom_categories.push(CustomCategory {
+            id,
+            name,
+            short_tag,
+            color_rgb,
+            is_income,
+        });
+        Ok(id)
+    }
+
+    pub fn rename_custom_category(&mut self, id: u64, raw_new_name: &str) -> Result<(), String> {
+        let new_name = self.validate_custom_category_name(raw_new_name, Some(id))?;
+        let old_name = self
+            .custom_categories
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.name.clone())
+            .ok_or_else(|| format!("Custom category #{id} was not found."))?;
+        let new_tag = derive_short_tag(&new_name);
+        if let Some(cat) = self.custom_categories.iter_mut().find(|c| c.id == id) {
+            cat.name = new_name.clone();
+            cat.short_tag = new_tag;
+        }
+        for tx in &mut self.transactions {
+            if tx
+                .custom_category
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(&old_name))
+            {
+                tx.custom_category = Some(new_name.clone());
+            }
+        }
+        for rule in &mut self.category_budgets {
+            if rule
+                .custom_category
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(&old_name))
+            {
+                rule.custom_category = Some(new_name.clone());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn delete_custom_category(&mut self, id: u64) -> bool {
+        let Some(pos) = self.custom_categories.iter().position(|c| c.id == id) else {
+            return false;
+        };
+        let removed = self.custom_categories.remove(pos);
+        for tx in &mut self.transactions {
+            if tx
+                .custom_category
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(&removed.name))
+            {
+                tx.custom_category = None;
+                tx.category = Category::Other;
+            }
+        }
+        self.category_budgets.retain(|r| {
+            !r.custom_category
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(&removed.name))
+        });
+        true
     }
 
     pub fn set_overall_budget(&mut self, limit_raw: &str) -> Result<(), String> {

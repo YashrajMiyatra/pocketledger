@@ -74,6 +74,14 @@ export struct RecurringItem {
     is-income: bool,
 }
 
+export struct CustomCategoryItem {
+    id: int,
+    name: string,
+    tag: string,
+    accent: color,
+    is-income: bool,
+}
+
 export component InputBox inherits Rectangle {
     in property <string> placeholder: "";
     in-out property <string> text: "";

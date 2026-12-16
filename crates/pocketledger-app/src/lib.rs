@@ -8,10 +8,11 @@ use directories::UserDirs;
 use pocketledger_core::{
     available_months, backup_json_string, build_month_calendar, compute_category_breakdown,
     compute_monthly_trend, compute_summary, export_csv, filtered_transactions,
-    filtered_transactions_with_category, import_csv_into_snapshot, restore_snapshot_json,
+    filtered_transactions_with_filter, import_csv_into_snapshot, restore_snapshot_json,
     seed_demo_snapshot, shift_iso_date_days, step_year_month, today_iso_date, AccountRecord,
-    Category, Currency, GoogleAuthConfig, KindFilter, LedgerSnapshot, NewTransactionInput,
-    PocketDb, ProfileRegistry, Recurrence, Transaction, TransactionKind,
+    Category, CategoryFilter, Currency, CustomCategory, GoogleAuthConfig, KindFilter,
+    LedgerSnapshot, NewTransactionInput, PocketDb, ProfileRegistry, Recurrence, Transaction,
+    TransactionKind, CATEGORY_COLOR_PALETTE,
 };
 use slint::{Color, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -32,7 +33,7 @@ struct AppController {
     period_idx: usize,
     search_query: String,
     kind_filter: KindFilter,
-    category_filter: Option<Category>,
+    category_filter: CategoryFilter,
     last_deleted: Option<Transaction>,
     unlocked_profile_id: Option<u64>,
     cal_year: i32,
@@ -67,7 +68,7 @@ impl AppController {
             period_idx: 0,
             search_query: String::new(),
             kind_filter: KindFilter::All,
-            category_filter: None,
+            category_filter: CategoryFilter::All,
             last_deleted: None,
             unlocked_profile_id: None,
             cal_year,
@@ -99,7 +100,7 @@ impl AppController {
         self.last_deleted = None;
         self.search_query.clear();
         self.kind_filter = KindFilter::All;
-        self.category_filter = None;
+        self.category_filter = CategoryFilter::All;
         self.rebuild_periods(None);
         Ok(())
     }
@@ -195,18 +196,22 @@ impl AppController {
         true
     }
 
-    fn submit_entry(
+    fn submit_entry_with_custom(
         &mut self,
         editing_id: Option<u64>,
         input: NewTransactionInput,
+        custom_category: Option<String>,
     ) -> Result<(), String> {
         let target_month = input.date.trim().get(0..7).map(str::to_string);
-        match editing_id {
-            Some(id) => self.ledger.update_transaction(id, input)?,
-            None => {
-                self.ledger.add_transaction(input)?;
+        let id = match editing_id {
+            Some(id) => {
+                self.ledger.update_transaction(id, input)?;
+                id
             }
-        }
+            None => self.ledger.add_transaction(input)?,
+        };
+        self.ledger
+            .set_transaction_custom_category(id, custom_category);
         let _ = self.ledger.materialize_recurring(&today_iso_date());
         self.persist()
             .map_err(|err| format!("Save failed: {err}"))?;
@@ -256,24 +261,106 @@ fn color_from_rgb(rgb: (u8, u8, u8)) -> Color {
     Color::from_rgb_u8(rgb.0, rgb.1, rgb.2)
 }
 
-fn map_tx_item(tx: &Transaction, currency: Currency) -> TxItem {
+fn map_tx_item(
+    tx: &Transaction,
+    custom_categories: &[CustomCategory],
+    currency: Currency,
+) -> TxItem {
     let rec_label = match tx.recurrence {
         Recurrence::None => "",
         Recurrence::Weekly => "Weekly",
         Recurrence::Monthly => "Monthly",
     };
+    let (cat_label, cat_tag, cat_rgb) = tx.resolved_category_meta(custom_categories);
     TxItem {
         id: tx.id as i32,
         title: SharedString::from(tx.title.as_str()),
-        category_label: SharedString::from(tx.category.label()),
-        category_tag: SharedString::from(tx.category.short_tag()),
-        category_color: color_from_rgb(tx.category.color_rgb()),
+        category_label: SharedString::from(cat_label),
+        category_tag: SharedString::from(cat_tag),
+        category_color: color_from_rgb(cat_rgb),
         date: SharedString::from(tx.date.as_str()),
         amount_text: SharedString::from(currency.format_signed_minor(tx.amount_minor, tx.kind)),
         is_income: tx.kind == TransactionKind::Income,
         note: SharedString::from(tx.note.as_str()),
         recurrence_label: SharedString::from(rec_label),
     }
+}
+
+struct CategoryOption {
+    label: String,
+    color_rgb: (u8, u8, u8),
+    filter: CategoryFilter,
+    builtin: Category,
+    custom_name: Option<String>,
+    is_income: bool,
+}
+
+fn all_category_options(ledger: &LedgerSnapshot) -> Vec<CategoryOption> {
+    let mut list: Vec<CategoryOption> = Category::ALL
+        .iter()
+        .map(|&cat| CategoryOption {
+            label: cat.label().to_string(),
+            color_rgb: cat.color_rgb(),
+            filter: CategoryFilter::Builtin(cat),
+            builtin: cat,
+            custom_name: None,
+            is_income: matches!(cat, Category::Salary | Category::Freelance),
+        })
+        .collect();
+    for c in &ledger.custom_categories {
+        list.push(CategoryOption {
+            label: c.name.clone(),
+            color_rgb: c.color_rgb,
+            filter: CategoryFilter::Custom(c.name.clone()),
+            builtin: Category::Other,
+            custom_name: Some(c.name.clone()),
+            is_income: c.is_income,
+        });
+    }
+    list
+}
+
+fn category_filter_index(ledger: &LedgerSnapshot, filter: &CategoryFilter) -> i32 {
+    if matches!(filter, CategoryFilter::All) {
+        return -1;
+    }
+    all_category_options(ledger)
+        .iter()
+        .position(|opt| &opt.filter == filter)
+        .map(|i| i as i32)
+        .unwrap_or(-1)
+}
+
+fn tx_category_index(ledger: &LedgerSnapshot, tx: &Transaction) -> usize {
+    if let Some(custom) = tx.custom_category.as_deref() {
+        let target = CategoryFilter::Custom(custom.to_string());
+        if let Some(idx) = all_category_options(ledger)
+            .iter()
+            .position(|o| match (&o.filter, &target) {
+                (CategoryFilter::Custom(a), CategoryFilter::Custom(b)) => {
+                    a.eq_ignore_ascii_case(b)
+                }
+                _ => false,
+            })
+        {
+            return idx;
+        }
+    }
+    tx.category.index()
+}
+
+fn build_color_swatches(selected_idx: usize) -> ModelRc<OptionChip> {
+    let chips: Vec<OptionChip> = CATEGORY_COLOR_PALETTE
+        .iter()
+        .enumerate()
+        .map(|(idx, &rgb)| OptionChip {
+            index: idx as i32,
+            label: SharedString::from(""),
+            selected: idx == selected_idx,
+            accent: color_from_rgb(rgb),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(chips))
 }
 
 fn parse_year_month(date_iso: &str) -> (i32, u32) {
@@ -329,34 +416,43 @@ fn build_currency_chips(active: Currency) -> ModelRc<OptionChip> {
     ModelRc::new(VecModel::from(chips))
 }
 
-fn build_activity_category_chips(selected: Option<Category>) -> ModelRc<OptionChip> {
-    let mut chips = Vec::with_capacity(Category::ALL.len() + 1);
+fn build_activity_category_chips(
+    ledger: &LedgerSnapshot,
+    selected: &CategoryFilter,
+) -> ModelRc<OptionChip> {
+    let opts = all_category_options(ledger);
+    let mut chips = Vec::with_capacity(opts.len() + 1);
     chips.push(OptionChip {
         index: -1,
         label: SharedString::from("All Categories"),
-        selected: selected.is_none(),
+        selected: matches!(selected, CategoryFilter::All),
         accent: Color::from_rgb_u8(56, 189, 248),
     });
-    for (idx, &cat) in Category::ALL.iter().enumerate() {
+    for (idx, opt) in opts.into_iter().enumerate() {
+        let is_selected = match (selected, &opt.filter) {
+            (CategoryFilter::Builtin(a), CategoryFilter::Builtin(b)) => a == b,
+            (CategoryFilter::Custom(a), CategoryFilter::Custom(b)) => a.eq_ignore_ascii_case(b),
+            _ => false,
+        };
         chips.push(OptionChip {
             index: idx as i32,
-            label: SharedString::from(cat.label()),
-            selected: selected == Some(cat),
-            accent: color_from_rgb(cat.color_rgb()),
+            label: SharedString::from(opt.label),
+            selected: is_selected,
+            accent: color_from_rgb(opt.color_rgb),
         });
     }
     ModelRc::new(VecModel::from(chips))
 }
 
-fn build_category_chips(selected_idx: usize) -> ModelRc<OptionChip> {
-    let chips: Vec<OptionChip> = Category::ALL
-        .iter()
+fn build_category_chips(ledger: &LedgerSnapshot, selected_idx: usize) -> ModelRc<OptionChip> {
+    let chips: Vec<OptionChip> = all_category_options(ledger)
+        .into_iter()
         .enumerate()
-        .map(|(idx, &cat)| OptionChip {
+        .map(|(idx, opt)| OptionChip {
             index: idx as i32,
-            label: SharedString::from(cat.label()),
+            label: SharedString::from(opt.label),
             selected: idx == selected_idx,
-            accent: color_from_rgb(cat.color_rgb()),
+            accent: color_from_rgb(opt.color_rgb),
         })
         .collect();
     ModelRc::new(VecModel::from(chips))
@@ -377,15 +473,36 @@ fn build_profile_chips(profiles: &ProfileRegistry) -> ModelRc<OptionChip> {
 }
 
 fn sync_budget_editor(ui: &MainWindow, ctrl: &AppController) {
-    let cat = Category::from_index(ui.get_selected_budget_category().max(0) as usize);
-    ui.set_selected_budget_category_label(SharedString::from(cat.label()));
-    let limit = ctrl
-        .ledger
-        .category_budgets
-        .iter()
-        .find(|b| b.category == cat)
-        .map(|b| b.monthly_limit_minor)
-        .unwrap_or(0);
+    let opts = all_category_options(&ctrl.ledger);
+    let idx = ui.get_selected_budget_category().max(0) as usize;
+    let opt = opts.get(idx);
+    let label = opt
+        .map(|o| o.label.clone())
+        .unwrap_or_else(|| Category::Food.label().to_string());
+    ui.set_selected_budget_category_label(SharedString::from(label.as_str()));
+
+    let limit = match opt.and_then(|o| o.custom_name.as_deref()) {
+        Some(custom_name) => ctrl
+            .ledger
+            .category_budgets
+            .iter()
+            .find(|b| {
+                b.custom_category
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(custom_name))
+            })
+            .map(|b| b.monthly_limit_minor)
+            .unwrap_or(0),
+        None => {
+            let builtin = opt.map(|o| o.builtin).unwrap_or(Category::Food);
+            ctrl.ledger
+                .category_budgets
+                .iter()
+                .find(|b| b.custom_category.is_none() && b.category == builtin)
+                .map(|b| b.monthly_limit_minor)
+                .unwrap_or(0)
+        }
+    };
     ui.set_budget_limit_input(SharedString::from(
         ctrl.ledger.currency.format_editable_minor(limit),
     ));
@@ -434,24 +551,23 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
     let recent: Vec<TxItem> = period_txs
         .iter()
         .take(5)
-        .map(|tx| map_tx_item(tx, cur))
+        .map(|tx| map_tx_item(tx, &ctrl.ledger.custom_categories, cur))
         .collect();
     ui.set_recent_transactions(ModelRc::new(VecModel::from(recent)));
 
     // Activity tab filtered transactions
-    let filtered = filtered_transactions_with_category(
+    let filtered = filtered_transactions_with_filter(
         &ctrl.ledger,
         period,
         ctrl.kind_filter,
-        ctrl.category_filter,
+        &ctrl.category_filter,
         &ctrl.search_query,
     );
-    ui.set_category_filter(
-        ctrl.category_filter
-            .map(|c| c.index() as i32)
-            .unwrap_or(-1),
-    );
-    ui.set_activity_category_chips(build_activity_category_chips(ctrl.category_filter));
+    ui.set_category_filter(category_filter_index(&ctrl.ledger, &ctrl.category_filter));
+    ui.set_activity_category_chips(build_activity_category_chips(
+        &ctrl.ledger,
+        &ctrl.category_filter,
+    ));
     let filtered_net_minor: i64 = filtered.iter().fold(0i64, |acc, tx| match tx.kind {
         TransactionKind::Income => acc.saturating_add(tx.amount_minor),
         TransactionKind::Expense => acc.saturating_sub(tx.amount_minor),
@@ -468,7 +584,7 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
     ui.set_activity_summary_text(SharedString::from(activity_summary));
     let filtered_items: Vec<TxItem> = filtered
         .into_iter()
-        .map(|tx| map_tx_item(tx, cur))
+        .map(|tx| map_tx_item(tx, &ctrl.ledger.custom_categories, cur))
         .collect();
     ui.set_filtered_transactions(ModelRc::new(VecModel::from(filtered_items)));
 
@@ -481,24 +597,60 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
     ui.set_undo_banner_text(SharedString::from(undo_text));
 
     // Category breakdown
+    let all_opts = all_category_options(&ctrl.ledger);
     let breakdown = compute_category_breakdown(&ctrl.ledger, period);
     let budget_items: Vec<CategoryBudgetItem> = breakdown
         .into_iter()
-        .map(|b| CategoryBudgetItem {
-            category_index: b.category.index() as i32,
-            label: SharedString::from(b.category.label()),
-            tag: SharedString::from(b.category.short_tag()),
-            accent: color_from_rgb(b.category.color_rgb()),
-            spent_text: SharedString::from(cur.format_minor(b.spent_minor)),
-            limit_text: SharedString::from(cur.format_minor(b.limit_minor)),
-            percent_text: SharedString::from(format!("{:.0}%", (b.ratio * 100.0).max(0.0))),
-            ratio: b.ratio,
-            share_ratio: b.share_ratio,
-            share_percent_text: SharedString::from(format!("{:.0}%", (b.share_ratio * 100.0).max(0.0))),
-            over_budget: b.over_budget,
+        .map(|b| {
+            let idx = if let Some(ref cname) = b.custom_name {
+                all_opts
+                    .iter()
+                    .position(|o| {
+                        o.custom_name
+                            .as_deref()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(cname))
+                    })
+                    .unwrap_or(Category::Other.index())
+            } else {
+                b.category.index()
+            };
+            CategoryBudgetItem {
+                category_index: idx as i32,
+                label: SharedString::from(b.label),
+                tag: SharedString::from(b.short_tag),
+                accent: color_from_rgb(b.color_rgb),
+                spent_text: SharedString::from(cur.format_minor(b.spent_minor)),
+                limit_text: SharedString::from(cur.format_minor(b.limit_minor)),
+                percent_text: SharedString::from(format!("{:.0}%", (b.ratio * 100.0).max(0.0))),
+                ratio: b.ratio,
+                share_ratio: b.share_ratio,
+                share_percent_text: SharedString::from(format!(
+                    "{:.0}%",
+                    (b.share_ratio * 100.0).max(0.0)
+                )),
+                over_budget: b.over_budget,
+            }
         })
         .collect();
     ui.set_category_budgets(ModelRc::new(VecModel::from(budget_items)));
+
+    // Custom categories & color swatches
+    let custom_cat_items: Vec<CustomCategoryItem> = ctrl
+        .ledger
+        .custom_categories
+        .iter()
+        .map(|cc| CustomCategoryItem {
+            id: cc.id as i32,
+            name: SharedString::from(cc.name.as_str()),
+            tag: SharedString::from(cc.short_tag.as_str()),
+            accent: color_from_rgb(cc.color_rgb),
+            is_income: cc.is_income,
+        })
+        .collect();
+    ui.set_custom_categories(ModelRc::new(VecModel::from(custom_cat_items)));
+    ui.set_category_color_swatches(build_color_swatches(
+        ui.get_custom_category_color().max(0) as usize,
+    ));
 
     // 4-month cashflow trend
     let trend_points = compute_monthly_trend(&ctrl.ledger, period, 4);
@@ -672,10 +824,9 @@ fn build_ui_with_android_app(
 
     ui.set_selected_budget_category(Category::Food.index() as i32);
     ui.set_form_category_index(Category::Food.index() as i32);
-    ui.set_form_category_chips(build_category_chips(Category::Food.index()));
-
     {
         let ctrl = controller.borrow();
+        ui.set_form_category_chips(build_category_chips(&ctrl.ledger, Category::Food.index()));
         ui.set_show_auth_page(ctrl.active_account.is_none());
         sync_ui(&ui, &ctrl);
         sync_budget_editor(&ui, &ctrl);
@@ -824,9 +975,12 @@ fn build_ui_with_android_app(
         ui.on_category_filter_changed(move |cat_idx| {
             let mut c = ctrl.borrow_mut();
             c.category_filter = if cat_idx >= 0 {
-                Some(Category::from_index(cat_idx as usize))
+                all_category_options(&c.ledger)
+                    .get(cat_idx as usize)
+                    .map(|o| o.filter.clone())
+                    .unwrap_or(CategoryFilter::All)
             } else {
-                None
+                CategoryFilter::All
             };
             if let Some(ui) = ui_weak.upgrade() {
                 sync_ui(&ui, &c);
@@ -839,9 +993,12 @@ fn build_ui_with_android_app(
         ui.on_open_category_activity(move |cat_idx| {
             let mut c = ctrl.borrow_mut();
             c.category_filter = if cat_idx >= 0 {
-                Some(Category::from_index(cat_idx as usize))
+                all_category_options(&c.ledger)
+                    .get(cat_idx as usize)
+                    .map(|o| o.filter.clone())
+                    .unwrap_or(CategoryFilter::All)
             } else {
-                None
+                CategoryFilter::All
             };
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_active_tab(1);
@@ -950,7 +1107,7 @@ fn build_ui_with_android_app(
                 ui.set_form_error(SharedString::from(""));
                 ui.set_form_recurrence(0);
                 ui.set_form_category_index(Category::Food.index() as i32);
-                ui.set_form_category_chips(build_category_chips(Category::Food.index()));
+                ui.set_form_category_chips(build_category_chips(&c.ledger, Category::Food.index()));
                 ui.set_show_calendar_picker(false);
                 sync_calendar(&ui, &c);
                 ui.set_show_add_modal(true);
@@ -974,7 +1131,7 @@ fn build_ui_with_android_app(
             let (y, m) = parse_year_month(&tx.date);
             c.cal_year = y;
             c.cal_month = m;
-            let cat_idx = tx.category.index();
+            let cat_idx = tx_category_index(&c.ledger, &tx);
             ui.set_editing_tx_id(id);
             ui.set_form_is_income(tx.kind == TransactionKind::Income);
             ui.set_form_title(SharedString::from(tx.title.as_str()));
@@ -986,7 +1143,7 @@ fn build_ui_with_android_app(
             ui.set_form_error(SharedString::from(""));
             ui.set_form_recurrence(tx.recurrence.index());
             ui.set_form_category_index(cat_idx as i32);
-            ui.set_form_category_chips(build_category_chips(cat_idx));
+            ui.set_form_category_chips(build_category_chips(&c.ledger, cat_idx));
             ui.set_show_calendar_picker(false);
             sync_calendar(&ui, &c);
             ui.set_show_add_modal(true);
@@ -1070,6 +1227,7 @@ fn build_ui_with_android_app(
         });
     }
     {
+        let ctrl = Rc::clone(&controller);
         let ui_weak = ui.as_weak();
         ui.on_toggle_form_kind(move |is_income| {
             let Some(ui) = ui_weak.upgrade() else {
@@ -1078,28 +1236,27 @@ fn build_ui_with_android_app(
             if ui.get_editing_tx_id() >= 0 {
                 return;
             }
-            let current = Category::from_index(ui.get_form_category_index().max(0) as usize);
-            let next_cat = if is_income && !matches!(current, Category::Salary | Category::Freelance) {
-                Some(Category::Salary)
-            } else if !is_income && matches!(current, Category::Salary | Category::Freelance) {
-                Some(Category::Food)
-            } else {
-                None
-            };
-            if let Some(cat) = next_cat {
-                let idx = cat.index();
+            let c = ctrl.borrow();
+            let opts = all_category_options(&c.ledger);
+            let cur_idx = ui.get_form_category_index().max(0) as usize;
+            let cur_is_income = opts.get(cur_idx).is_some_and(|o| o.is_income);
+            if is_income != cur_is_income {
+                let target_cat = if is_income { Category::Salary } else { Category::Food };
+                let idx = target_cat.index();
                 ui.set_form_category_index(idx as i32);
-                ui.set_form_category_chips(build_category_chips(idx));
+                ui.set_form_category_chips(build_category_chips(&c.ledger, idx));
             }
         });
     }
     {
+        let ctrl = Rc::clone(&controller);
         let ui_weak = ui.as_weak();
         ui.on_select_form_category(move |idx| {
             if let Some(ui) = ui_weak.upgrade() {
                 let safe_idx = idx.max(0) as usize;
+                let c = ctrl.borrow();
                 ui.set_form_category_index(safe_idx as i32);
-                ui.set_form_category_chips(build_category_chips(safe_idx));
+                ui.set_form_category_chips(build_category_chips(&c.ledger, safe_idx));
             }
         });
     }
@@ -1115,7 +1272,13 @@ fn build_ui_with_android_app(
             } else {
                 TransactionKind::Expense
             };
-            let cat = Category::from_index(ui.get_form_category_index().max(0) as usize);
+            let mut c = ctrl.borrow_mut();
+            let opts = all_category_options(&c.ledger);
+            let cat_idx = ui.get_form_category_index().max(0) as usize;
+            let (cat, custom_name) = opts
+                .get(cat_idx)
+                .map(|o| (o.builtin, o.custom_name.clone()))
+                .unwrap_or((Category::Other, None));
             let editing_id = match ui.get_editing_tx_id() {
                 id if id >= 0 => Some(id as u64),
                 _ => None,
@@ -1130,8 +1293,7 @@ fn build_ui_with_android_app(
                 recurrence: Recurrence::from_index(ui.get_form_recurrence()),
             };
 
-            let mut c = ctrl.borrow_mut();
-            match c.submit_entry(editing_id, input) {
+            match c.submit_entry_with_custom(editing_id, input, custom_name) {
                 Ok(()) => {
                     ui.set_editing_tx_id(-1);
                     ui.set_form_error(SharedString::from(""));
@@ -1165,17 +1327,25 @@ fn build_ui_with_android_app(
             let Some(ui) = ui_weak.upgrade() else {
                 return;
             };
-            let cat = Category::from_index(ui.get_selected_budget_category().max(0) as usize);
             let raw = ui.get_budget_limit_input().to_string();
             let mut c = ctrl.borrow_mut();
-            match c.ledger.set_category_budget(cat, &raw) {
+            let opts = all_category_options(&c.ledger);
+            let idx = ui.get_selected_budget_category().max(0) as usize;
+            let opt = opts.get(idx);
+            let label = opt
+                .map(|o| o.label.clone())
+                .unwrap_or_else(|| Category::Food.label().to_string());
+            let save_res = match opt.and_then(|o| o.custom_name.clone()) {
+                Some(custom_name) => c.ledger.set_custom_category_budget(&custom_name, &raw),
+                None => c
+                    .ledger
+                    .set_category_budget(opt.map(|o| o.builtin).unwrap_or(Category::Food), &raw),
+            };
+            match save_res {
                 Ok(()) => {
                     let _ = c.persist();
                     ui.set_budget_feedback_error(false);
-                    ui.set_budget_feedback(SharedString::from(format!(
-                        "Saved {} limit.",
-                        cat.label()
-                    )));
+                    ui.set_budget_feedback(SharedString::from(format!("Saved {label} limit.")));
                     sync_ui(&ui, &c);
                 }
                 Err(err) => {
@@ -1708,6 +1878,99 @@ fn build_ui_with_android_app(
             }
         });
     }
+    // Custom categories callbacks
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_select_custom_cat_color(move |idx| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let safe_idx = idx.max(0) as usize % CATEGORY_COLOR_PALETTE.len();
+                ui.set_custom_category_color(safe_idx as i32);
+                ui.set_category_color_swatches(build_color_swatches(safe_idx));
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_start_edit_custom_category(move |id| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            if id < 0 {
+                return;
+            }
+            let c = ctrl.borrow();
+            if let Some(cc) = c.ledger.custom_categories.iter().find(|cc| cc.id == id as u64) {
+                ui.set_editing_custom_cat_id(id);
+                ui.set_custom_category_input(SharedString::from(cc.name.as_str()));
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_add_or_rename_custom_category(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let raw_name = ui.get_custom_category_input().to_string();
+            let editing_id = ui.get_editing_custom_cat_id();
+            let color_idx = ui.get_custom_category_color().max(0) as usize;
+            let is_income = ui.get_custom_category_is_income();
+            let mut c = ctrl.borrow_mut();
+
+            let res = if editing_id >= 0 {
+                c.ledger
+                    .rename_custom_category(editing_id as u64, &raw_name)
+                    .map(|()| "Renamed custom category.".to_string())
+            } else {
+                c.ledger
+                    .add_custom_category(&raw_name, color_idx, is_income)
+                    .map(|_| format!("Added category '{}'.", raw_name.trim()))
+            };
+
+            match res {
+                Ok(msg) => {
+                    let _ = c.persist();
+                    ui.set_editing_custom_cat_id(-1);
+                    ui.set_custom_category_input(SharedString::from(""));
+                    ui.set_settings_feedback_error(false);
+                    ui.set_settings_feedback(SharedString::from(msg));
+                    sync_ui(&ui, &c);
+                    sync_budget_editor(&ui, &c);
+                }
+                Err(err) => {
+                    ui.set_settings_feedback_error(true);
+                    ui.set_settings_feedback(SharedString::from(err));
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_delete_custom_category(move |id| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            if id < 0 {
+                return;
+            }
+            let mut c = ctrl.borrow_mut();
+            if c.ledger.delete_custom_category(id as u64) {
+                let _ = c.persist();
+                c.category_filter = CategoryFilter::All;
+                if ui.get_editing_custom_cat_id() == id {
+                    ui.set_editing_custom_cat_id(-1);
+                    ui.set_custom_category_input(SharedString::from(""));
+                }
+                ui.set_settings_feedback_error(false);
+                ui.set_settings_feedback(SharedString::from("Removed custom category."));
+                sync_ui(&ui, &c);
+                sync_budget_editor(&ui, &c);
+            }
+        });
+    }
     {
         let ctrl = Rc::clone(&controller);
         let ui_weak = ui.as_weak();
@@ -1796,7 +2059,7 @@ mod tests {
         assert_eq!(ctrl.current_period(), Some("2026-12"));
 
         // Add entry in a new month and verify active period switches to it
-        ctrl.submit_entry(
+        ctrl.submit_entry_with_custom(
             None,
             NewTransactionInput {
                 title: "Flight Ticket".to_string(),
@@ -1807,6 +2070,7 @@ mod tests {
                 note: "Conference".to_string(),
                 recurrence: Recurrence::None,
             },
+            None,
         )
         .unwrap();
         assert_eq!(ctrl.current_period(), Some("2027-01"));
@@ -1814,7 +2078,7 @@ mod tests {
 
         let added_id = ctrl.ledger.transactions[0].id;
         // Edit the added entry
-        ctrl.submit_entry(
+        ctrl.submit_entry_with_custom(
             Some(added_id),
             NewTransactionInput {
                 title: "Train Ticket".to_string(),
@@ -1825,6 +2089,7 @@ mod tests {
                 note: "Switched to rail".to_string(),
                 recurrence: Recurrence::None,
             },
+            None,
         )
         .unwrap();
 
@@ -1932,18 +2197,46 @@ mod tests {
         ctrl.rebuild_periods(None);
 
         // Verify category filter & stopping a recurring rule
-        ctrl.category_filter = Some(Category::Housing);
-        let housing_rows = filtered_transactions_with_category(
+        ctrl.category_filter = CategoryFilter::Builtin(Category::Housing);
+        let housing_rows = filtered_transactions_with_filter(
             &ctrl.ledger,
             ctrl.current_period(),
             ctrl.kind_filter,
-            ctrl.category_filter,
+            &ctrl.category_filter,
             &ctrl.search_query,
         );
         assert!(housing_rows.iter().all(|tx| tx.category == Category::Housing));
         let active_rec_id = ctrl.ledger.active_recurring()[0].id;
         ctrl.ledger.stop_recurrence(active_rec_id).unwrap();
         assert!(ctrl.ledger.active_recurring().iter().all(|tx| tx.id != active_rec_id));
+
+        // Verify custom category creation & persistence in SQLite through AppController
+        ctrl.ledger.add_custom_category("Subscriptions", 3, false).unwrap();
+        ctrl.submit_entry_with_custom(
+            None,
+            NewTransactionInput {
+                title: "Music Plan".to_string(),
+                amount_raw: "9.99".to_string(),
+                kind: TransactionKind::Expense,
+                category: Category::Other,
+                date: "2026-12-12".to_string(),
+                note: String::new(),
+                recurrence: Recurrence::None,
+            },
+            Some("Subscriptions".to_string()),
+        )
+        .unwrap();
+        let reloaded = AppController::new(dir.clone()).unwrap();
+        assert!(reloaded
+            .ledger
+            .custom_categories
+            .iter()
+            .any(|c| c.name == "Subscriptions"));
+        assert!(reloaded
+            .ledger
+            .transactions
+            .iter()
+            .any(|t| t.title == "Music Plan" && t.custom_category.as_deref() == Some("Subscriptions")));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

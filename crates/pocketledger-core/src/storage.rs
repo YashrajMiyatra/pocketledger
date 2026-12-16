@@ -89,12 +89,13 @@ pub fn export_csv_string(snapshot: &LedgerSnapshot) -> String {
             TransactionKind::Income => "Income",
         };
         let amount = snapshot.currency.format_editable_minor(tx.amount_minor);
+        let (cat_label, _, _) = tx.resolved_category_meta(&snapshot.custom_categories);
         out.push_str(&format!(
             "{},{},{},{},{},{},{},{}\n",
             tx.id,
             csv_escape(&tx.date),
             kind,
-            csv_escape(tx.category.label()),
+            csv_escape(cat_label),
             csv_escape(&tx.title),
             amount,
             snapshot.currency.code(),
@@ -218,15 +219,24 @@ pub fn import_csv_into_snapshot(
         parse_positive_minor(amount_raw, snapshot.currency)
             .map_err(|e| format!("Row {row_num}: {e}"))?;
 
-        staged.push(NewTransactionInput {
-            title: title.to_string(),
-            amount_raw: amount_raw.to_string(),
-            kind,
-            category: category_from_csv_label(cat_str),
-            date: date.to_string(),
-            note: note.to_string(),
-            recurrence: Recurrence::None,
-        });
+        let custom_match = snapshot
+            .custom_categories
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(cat_str.trim()))
+            .map(|c| c.name.clone());
+
+        staged.push((
+            NewTransactionInput {
+                title: title.to_string(),
+                amount_raw: amount_raw.to_string(),
+                kind,
+                category: category_from_csv_label(cat_str),
+                date: date.to_string(),
+                note: note.to_string(),
+                recurrence: Recurrence::None,
+            },
+            custom_match,
+        ));
     }
 
     if staged.is_empty() {
@@ -234,8 +244,11 @@ pub fn import_csv_into_snapshot(
     }
 
     let count = staged.len();
-    for input in staged {
-        snapshot.add_transaction(input)?;
+    for (input, custom_match) in staged {
+        let id = snapshot.add_transaction(input)?;
+        if custom_match.is_some() {
+            snapshot.set_transaction_custom_category(id, custom_match);
+        }
     }
     Ok(count)
 }
@@ -261,6 +274,7 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 amount_minor: 420_000,
                 kind: TransactionKind::Income,
                 category: Category::Salary,
+                custom_category: None,
                 date: "2026-12-01".to_string(),
                 note: "Primary paycheck".to_string(),
                 recurrence: Recurrence::Monthly,
@@ -272,6 +286,7 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 amount_minor: 115_000,
                 kind: TransactionKind::Expense,
                 category: Category::Housing,
+                custom_category: None,
                 date: "2026-12-02".to_string(),
                 note: "December rent".to_string(),
                 recurrence: Recurrence::Monthly,
@@ -283,6 +298,7 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 amount_minor: 14_850,
                 kind: TransactionKind::Expense,
                 category: Category::Food,
+                custom_category: None,
                 date: "2026-12-04".to_string(),
                 note: "Weekly pantry & produce".to_string(),
                 recurrence: Recurrence::None,
@@ -294,6 +310,7 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 amount_minor: 8_900,
                 kind: TransactionKind::Expense,
                 category: Category::Transport,
+                custom_category: None,
                 date: "2026-12-05".to_string(),
                 note: "Monthly commuter pass".to_string(),
                 recurrence: Recurrence::None,
@@ -305,6 +322,7 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 amount_minor: 13_420,
                 kind: TransactionKind::Expense,
                 category: Category::Utilities,
+                custom_category: None,
                 date: "2026-12-06".to_string(),
                 note: "Auto-pay bills".to_string(),
                 recurrence: Recurrence::None,
@@ -316,6 +334,7 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 amount_minor: 65_000,
                 kind: TransactionKind::Income,
                 category: Category::Freelance,
+                custom_category: None,
                 date: "2026-12-07".to_string(),
                 note: "Weekend sprint".to_string(),
                 recurrence: Recurrence::None,
@@ -327,6 +346,7 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 amount_minor: 3_675,
                 kind: TransactionKind::Expense,
                 category: Category::Food,
+                custom_category: None,
                 date: "2026-12-08".to_string(),
                 note: "Team lunch".to_string(),
                 recurrence: Recurrence::None,
@@ -338,6 +358,7 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 amount_minor: 12_999,
                 kind: TransactionKind::Expense,
                 category: Category::Shopping,
+                custom_category: None,
                 date: "2026-12-09".to_string(),
                 note: "Daily trainers".to_string(),
                 recurrence: Recurrence::None,
@@ -349,6 +370,7 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 amount_minor: 420_000,
                 kind: TransactionKind::Income,
                 category: Category::Salary,
+                custom_category: None,
                 date: "2026-11-01".to_string(),
                 note: "November paycheck".to_string(),
                 recurrence: Recurrence::None,
@@ -360,6 +382,7 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
                 amount_minor: 115_000,
                 kind: TransactionKind::Expense,
                 category: Category::Housing,
+                custom_category: None,
                 date: "2026-11-02".to_string(),
                 note: "November rent".to_string(),
                 recurrence: Recurrence::None,
@@ -385,6 +408,8 @@ pub fn seed_demo_snapshot() -> LedgerSnapshot {
             },
         ],
         next_goal_id: 3,
+        custom_categories: Vec::new(),
+        next_category_id: 1,
     };
     snapshot.sort_transactions_desc();
     snapshot
