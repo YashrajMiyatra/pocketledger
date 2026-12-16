@@ -55,6 +55,52 @@ impl ThemeMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ActivitySort {
+    #[default]
+    Newest = 0,
+    Highest = 1,
+    Oldest = 2,
+}
+
+impl ActivitySort {
+    pub fn from_index(idx: i32) -> Self {
+        match idx {
+            1 => Self::Highest,
+            2 => Self::Oldest,
+            _ => Self::Newest,
+        }
+    }
+
+    pub fn from_code(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "highest" => Self::Highest,
+            "oldest" => Self::Oldest,
+            _ => Self::Newest,
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Newest => "newest",
+            Self::Highest => "highest",
+            Self::Oldest => "oldest",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Newest => "Newest",
+            Self::Highest => "Highest",
+            Self::Oldest => "Oldest",
+        }
+    }
+
+    pub fn index(self) -> i32 {
+        self as i32
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountRecord {
     pub id: u64,
@@ -950,6 +996,34 @@ impl PocketDb {
 
     pub fn set_hide_balances(&self, hidden: bool) -> io::Result<()> {
         self.set_meta("hide_balances", if hidden { "1" } else { "0" })
+    }
+
+    pub fn compact_mode(&self) -> io::Result<bool> {
+        Ok(self.get_meta("compact_mode")?.as_deref() == Some("1"))
+    }
+
+    pub fn set_compact_mode(&self, compact: bool) -> io::Result<()> {
+        self.set_meta("compact_mode", if compact { "1" } else { "0" })
+    }
+
+    pub fn show_overview_charts(&self) -> io::Result<bool> {
+        Ok(self.get_meta("show_overview_charts")?.as_deref() != Some("0"))
+    }
+
+    pub fn set_show_overview_charts(&self, show: bool) -> io::Result<()> {
+        self.set_meta("show_overview_charts", if show { "1" } else { "0" })
+    }
+
+    pub fn activity_sort(&self) -> io::Result<ActivitySort> {
+        let raw = self.get_meta("activity_sort")?;
+        Ok(raw
+            .as_deref()
+            .map(ActivitySort::from_code)
+            .unwrap_or(ActivitySort::Newest))
+    }
+
+    pub fn set_activity_sort(&self, sort: ActivitySort) -> io::Result<()> {
+        self.set_meta("activity_sort", sort.code())
     }
 
     pub fn stats_summary(&self) -> io::Result<(usize, usize)> {
