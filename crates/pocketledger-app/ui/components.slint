@@ -122,7 +122,7 @@ export component InputBox inherits Rectangle {
 export component PillButton inherits Rectangle {
     in property <string> label: "";
     in property <color> fill: Palette.accent-sky;
-    in property <color> label-color: #082f49;
+    in property <color> label-color: Palette.on-sky;
     in property <bool> outlined: false;
     callback clicked();
 
@@ -389,5 +389,90 @@ export component TabIconSettings inherits Rectangle {
         stroke-width: 2px;
         fill: transparent;
         commands: "M 4 21 V 14 M 4 10 V 3 M 12 21 V 12 M 12 8 V 3 M 20 21 V 16 M 20 12 V 3 M 1 14 H 7 M 9 8 H 15 M 17 16 H 23";
+    }
+}
+
+export component AppLogo inherits Rectangle {
+    in property <length> size: 32px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size * 0.25;
+    background: #0b1220;
+    border-width: 1px;
+    border-color: Palette.is-dark ? #26344d : #cbd5e1;
+    clip: true;
+
+    // Top sky tuck accent
+    Rectangle {
+        x: root.size * 0.19;
+        y: root.size * 0.17;
+        width: root.size * 0.50;
+        height: root.size * 0.12;
+        border-radius: root.size * 0.05;
+        background: #38bdf8;
+    }
+
+    // Main wallet body
+    Rectangle {
+        x: root.size * 0.15;
+        y: root.size * 0.24;
+        width: root.size * 0.70;
+        height: root.size * 0.56;
+        border-radius: root.size * 0.13;
+        background: #0ea5e9;
+    }
+
+    // Inner ledger plate
+    Rectangle {
+        x: root.size * 0.21;
+        y: root.size * 0.34;
+        width: root.size * 0.45;
+        height: root.size * 0.36;
+        border-radius: root.size * 0.06;
+        background: #0f172a;
+    }
+
+    // Ledger bars inside plate
+    Rectangle {
+        x: root.size * 0.26;
+        y: root.size * 0.41;
+        width: root.size * 0.32;
+        height: max(2px, root.size * 0.055);
+        border-radius: root.size * 0.025;
+        background: #f8fafc;
+    }
+    Rectangle {
+        x: root.size * 0.26;
+        y: root.size * 0.50;
+        width: root.size * 0.24;
+        height: max(2px, root.size * 0.055);
+        border-radius: root.size * 0.025;
+        background: #10b981;
+    }
+    Rectangle {
+        x: root.size * 0.26;
+        y: root.size * 0.59;
+        width: root.size * 0.18;
+        height: max(2px, root.size * 0.055);
+        border-radius: root.size * 0.025;
+        background: #94a3b8;
+    }
+
+    // Right clasp + emerald coin
+    Rectangle {
+        x: root.size * 0.61;
+        y: root.size * 0.45;
+        width: root.size * 0.27;
+        height: root.size * 0.15;
+        border-radius: root.size * 0.075;
+        background: #0b1220;
+    }
+    Rectangle {
+        x: root.size * 0.65;
+        y: root.size * 0.48;
+        width: root.size * 0.09;
+        height: root.size * 0.09;
+        border-radius: root.size * 0.045;
+        background: #10b981;
     }
 }

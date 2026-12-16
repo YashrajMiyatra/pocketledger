@@ -11,10 +11,10 @@ use pocketledger_core::{
     filtered_transactions_with_filter, import_csv_into_snapshot, restore_snapshot_json,
     seed_demo_snapshot, shift_iso_date_days, step_year_month, today_iso_date, AccountRecord,
     Category, CategoryFilter, Currency, CustomCategory, GoogleAuthConfig, KindFilter,
-    LedgerSnapshot, NewTransactionInput, PocketDb, ProfileRegistry, Recurrence, Transaction,
-    TransactionKind, CATEGORY_COLOR_PALETTE,
+    LedgerSnapshot, NewTransactionInput, PocketDb, ProfileRegistry, Recurrence, ThemeMode,
+    Transaction, TransactionKind, CATEGORY_COLOR_PALETTE,
 };
-use slint::{Color, ModelRc, SharedString, VecModel};
+use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -36,6 +36,8 @@ struct AppController {
     category_filter: CategoryFilter,
     last_deleted: Option<Transaction>,
     unlocked_profile_id: Option<u64>,
+    theme_mode: ThemeMode,
+    hide_balances: bool,
     cal_year: i32,
     cal_month: u32,
     #[cfg(target_os = "android")]
@@ -47,6 +49,8 @@ impl AppController {
         let mut db = PocketDb::open_or_migrate(&data_dir).map_err(|e| e.to_string())?;
         let active_account = db.active_account().map_err(|e| e.to_string())?;
         let profiles = db.load_profiles().map_err(|e| e.to_string())?;
+        let theme_mode = db.theme_mode().map_err(|e| e.to_string())?;
+        let hide_balances = db.hide_balances().map_err(|e| e.to_string())?;
         let storage_path = db.path().to_path_buf();
         let export_path = default_export_path(&data_dir);
         let mut ledger = db
@@ -71,6 +75,8 @@ impl AppController {
             category_filter: CategoryFilter::All,
             last_deleted: None,
             unlocked_profile_id: None,
+            theme_mode,
+            hide_balances,
             cal_year,
             cal_month,
             #[cfg(target_os = "android")]
@@ -753,6 +759,18 @@ fn sync_ui(ui: &MainWindow, ctrl: &AppController) {
         cur.format_editable_minor(ctrl.ledger.overall_monthly_budget_minor),
     ));
     ui.set_storage_path_text(SharedString::from(ctrl.storage_path.display().to_string()));
+    ui.set_theme_mode(ctrl.theme_mode.index());
+    ui.set_hide_balances(ctrl.hide_balances);
+    ui.global::<Palette>()
+        .set_theme_mode(ctrl.theme_mode.index());
+    #[cfg(target_os = "android")]
+    if let Some(app) = ctrl.android_app.as_ref() {
+        if let Ok(is_dark) = android_bridge::is_system_dark_mode(app) {
+            let palette = ui.global::<Palette>();
+            palette.set_has_native_dark(true);
+            palette.set_native_dark(is_dark);
+        }
+    }
 }
 
 pub fn default_data_dir() -> PathBuf {
@@ -1656,6 +1674,37 @@ fn build_ui_with_android_app(
     {
         let ctrl = Rc::clone(&controller);
         let ui_weak = ui.as_weak();
+        ui.on_select_theme_mode(move |mode_idx| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            c.theme_mode = ThemeMode::from_index(mode_idx);
+            let _ = c.db.set_theme_mode(c.theme_mode);
+            ui.set_settings_feedback_error(false);
+            ui.set_settings_feedback(SharedString::from(format!(
+                "Theme updated to {} mode.",
+                c.theme_mode.label()
+            )));
+            sync_ui(&ui, &c);
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_hide_balances(move || {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let mut c = ctrl.borrow_mut();
+            c.hide_balances = !c.hide_balances;
+            let _ = c.db.set_hide_balances(c.hide_balances);
+            sync_ui(&ui, &c);
+        });
+    }
+    {
+        let ctrl = Rc::clone(&controller);
+        let ui_weak = ui.as_weak();
         ui.on_save_overall_budget(move || {
             let Some(ui) = ui_weak.upgrade() else {
                 return;
@@ -2020,8 +2069,25 @@ pub extern "C" fn android_main(app: slint::android::AndroidApp) {
         .internal_data_path()
         .unwrap_or_else(default_data_dir);
     slint::android::init(app.clone()).expect("Failed to initialize Slint Android backend");
-    let ui = build_ui_with_android_app(data_dir, Some(app))
+    let ui = build_ui_with_android_app(data_dir, Some(app.clone()))
         .expect("Failed to build PocketLedger UI on Android");
+    let ui_weak = ui.as_weak();
+    let _theme_timer = slint::Timer::default();
+    _theme_timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_secs(2),
+        move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if let Ok(is_dark) = android_bridge::is_system_dark_mode(&app) {
+                    let palette = ui.global::<Palette>();
+                    if palette.get_native_dark() != is_dark {
+                        palette.set_has_native_dark(true);
+                        palette.set_native_dark(is_dark);
+                    }
+                }
+            }
+        },
+    );
     ui.run().expect("Failed to run PocketLedger on Android");
 }
 
@@ -2237,6 +2303,25 @@ mod tests {
             .transactions
             .iter()
             .any(|t| t.title == "Music Plan" && t.custom_category.as_deref() == Some("Subscriptions")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn controller_persists_theme_mode_and_hide_balances() {
+        let dir = temp_data_dir("theme_prefs");
+        let mut ctrl = AppController::new(dir.clone()).unwrap();
+        assert_eq!(ctrl.theme_mode, ThemeMode::System);
+        assert!(!ctrl.hide_balances);
+
+        ctrl.theme_mode = ThemeMode::Light;
+        ctrl.db.set_theme_mode(ctrl.theme_mode).unwrap();
+        ctrl.hide_balances = true;
+        ctrl.db.set_hide_balances(ctrl.hide_balances).unwrap();
+
+        let reloaded = AppController::new(dir.clone()).unwrap();
+        assert_eq!(reloaded.theme_mode, ThemeMode::Light);
+        assert!(reloaded.hide_balances);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
