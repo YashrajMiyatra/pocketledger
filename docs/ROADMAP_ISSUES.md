@@ -11,8 +11,8 @@
 - [x] **Recurring Schedules Manager & Category Filter**: View active Weekly/Monthly schedules with 1-tap `Stop` / `Check Due`, plus horizontal Activity category chips and tappable Overview category bars.
 - [x] **Native Biometric Unlock (`Android` + `iOS`)**: Fingerprint / Face ID unlock via `BiometricPrompt` (Android) and `LocalAuthentication` (iOS) with PIN fallback and `Lock Now` control.
 - [x] **Embedded SQLite Database & Account Auth UI**: Unified `pocketledger.db` (`rusqlite` bundled) with automatic legacy JSON migration, Email Sign Up / Sign In page, Guest Mode, and Google OAuth configuration hook.
+- [x] **Custom Categories & Color Customization**: Create, rename, color-code, and delete custom Expense/Income categories synced across SQLite, CSV export/import, Activity filters, Budgets, and Overview analytics.
 
 ## Upcoming Ideas
-- **Custom user categories & category icons**: Create, rename, and color-code custom spending categories beyond the built-in 10.
 - **Live Cloud Sync & Google OAuth PKCE (Phase 2)**: Wire Supabase / Google OAuth Client ID and cross-device cloud sync across Android, iOS, and Desktop.
 - **Android Storage Access Framework (SAF) file picker**: Interactive OS file chooser when picking external CSV/JSON files to import.

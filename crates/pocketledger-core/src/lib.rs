@@ -6,15 +6,17 @@ pub mod storage;
 
 pub use analytics::{
     available_months, compute_category_breakdown, compute_monthly_trend, compute_summary,
-    filtered_transactions, filtered_transactions_with_category, CategoryBreakdownItem, KindFilter,
+    filtered_transactions, filtered_transactions_with_category,
+    filtered_transactions_with_filter, CategoryBreakdownItem, CategoryFilter, KindFilter,
     LedgerSummary, MonthlyTrendPoint,
 };
 pub use db::{AccountRecord, GoogleAuthConfig, PocketDb};
 pub use model::{
     build_month_calendar, default_category_budgets, parse_non_negative_minor, parse_positive_minor,
     shift_iso_date_days, step_year_month, today_iso_date, validate_iso_date, BudgetRule,
-    CalendarCell, Category, Currency, LedgerSnapshot, MonthCalendar, NewTransactionInput,
-    Recurrence, SavingsGoal, Transaction, TransactionKind,
+    CalendarCell, Category, Currency, CustomCategory, LedgerSnapshot, MonthCalendar,
+    NewTransactionInput, Recurrence, SavingsGoal, Transaction, TransactionKind,
+    CATEGORY_COLOR_PALETTE,
 };
 pub use profiles::{ProfileRegistry, UserProfile};
 pub use storage::{
@@ -449,6 +451,66 @@ mod tests {
         let (accounts_n, txs_n) = db.stats_summary().unwrap();
         assert_eq!(accounts_n, 2);
         assert!(txs_n >= 20);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_categories_crud_rename_budget_and_sqlite_roundtrip_work() {
+        let dir = unique_temp_dir("custom_cats");
+        let mut db = PocketDb::open_or_migrate(&dir).unwrap();
+        let mut ledger = db.load_ledger(1).unwrap();
+
+        assert!(ledger.add_custom_category("Housing", 0, false).is_err()); // collides with built-in
+        let cid = ledger.add_custom_category("Subscriptions", 3, false).unwrap();
+        assert_eq!(ledger.custom_categories[0].short_tag, "SU");
+
+        let tx_id = ledger
+            .add_transaction(NewTransactionInput {
+                title: "Cloud Storage".to_string(),
+                amount_raw: "15.00".to_string(),
+                kind: TransactionKind::Expense,
+                category: Category::Other,
+                date: "2026-12-10".to_string(),
+                note: String::new(),
+                recurrence: Recurrence::None,
+            })
+            .unwrap();
+        ledger.set_transaction_custom_category(tx_id, Some("Subscriptions".to_string()));
+        ledger
+            .set_custom_category_budget("Subscriptions", "40.00")
+            .unwrap();
+
+        let filtered = filtered_transactions_with_filter(
+            &ledger,
+            Some("2026-12"),
+            KindFilter::All,
+            &CategoryFilter::Custom("Subscriptions".to_string()),
+            "",
+        );
+        assert_eq!(filtered.len(), 1);
+
+        ledger.rename_custom_category(cid, "SaaS Tools").unwrap();
+        assert_eq!(
+            ledger.get_transaction(tx_id).unwrap().custom_category.as_deref(),
+            Some("SaaS Tools")
+        );
+
+        let breakdown = compute_category_breakdown(&ledger, Some("2026-12"));
+        let saas = breakdown
+            .iter()
+            .find(|b| b.custom_name.as_deref() == Some("SaaS Tools"))
+            .unwrap();
+        assert_eq!(saas.spent_minor, 1_500);
+        assert_eq!(saas.limit_minor, 4_000);
+
+        db.save_ledger(1, &ledger).unwrap();
+        let mut reopened = PocketDb::open_or_migrate(&dir).unwrap();
+        let reloaded = reopened.load_ledger(1).unwrap();
+        assert_eq!(reloaded.custom_categories.len(), 1);
+        assert_eq!(reloaded.custom_categories[0].name, "SaaS Tools");
+
+        assert!(ledger.delete_custom_category(cid));
+        assert!(ledger.get_transaction(tx_id).unwrap().custom_category.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

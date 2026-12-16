@@ -36,12 +36,24 @@ pub struct LedgerSummary {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CategoryBreakdownItem {
     pub category: Category,
+    pub custom_name: Option<String>,
+    pub label: String,
+    pub short_tag: String,
+    pub color_rgb: (u8, u8, u8),
     pub spent_minor: i64,
     pub limit_minor: i64,
     pub ratio: f32,
     /// Fraction of total expenses in the active period (`0.0..=1.0`).
     pub share_ratio: f32,
     pub over_budget: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum CategoryFilter {
+    #[default]
+    All,
+    Builtin(Category),
+    Custom(String),
 }
 
 /// Returns sorted distinct `YYYY-MM` month keys present in the ledger, newest first.
@@ -56,12 +68,12 @@ pub fn available_months(snapshot: &LedgerSnapshot) -> Vec<String> {
     months.into_iter().rev().collect()
 }
 
-/// Filters transactions by optional `YYYY-MM` month, transaction kind, category, and search text.
-pub fn filtered_transactions_with_category<'a>(
+/// Filters transactions by optional `YYYY-MM` month, transaction kind, category filter, and search text.
+pub fn filtered_transactions_with_filter<'a>(
     snapshot: &'a LedgerSnapshot,
     month_filter: Option<&str>,
     kind_filter: KindFilter,
-    category_filter: Option<Category>,
+    category_filter: &CategoryFilter,
     search: &str,
 ) -> Vec<&'a Transaction> {
     let needle = search.trim().to_lowercase();
@@ -87,15 +99,28 @@ pub fn filtered_transactions_with_category<'a>(
                     }
                 }
             }
-            if let Some(cat) = category_filter {
-                if tx.category != cat {
-                    return false;
+            match category_filter {
+                CategoryFilter::All => {}
+                CategoryFilter::Builtin(cat) => {
+                    if tx.custom_category.is_some() || tx.category != *cat {
+                        return false;
+                    }
+                }
+                CategoryFilter::Custom(name) => {
+                    if !tx
+                        .custom_category
+                        .as_deref()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                    {
+                        return false;
+                    }
                 }
             }
             if !needle.is_empty() {
                 let hay_title = tx.title.to_lowercase();
                 let hay_note = tx.note.to_lowercase();
-                let hay_cat = tx.category.label().to_lowercase();
+                let (cat_label, _, _) = tx.resolved_category_meta(&snapshot.custom_categories);
+                let hay_cat = cat_label.to_lowercase();
                 if !hay_title.contains(&needle)
                     && !hay_note.contains(&needle)
                     && !hay_cat.contains(&needle)
@@ -106,6 +131,21 @@ pub fn filtered_transactions_with_category<'a>(
             true
         })
         .collect()
+}
+
+/// Filters transactions by optional `YYYY-MM` month, transaction kind, built-in category, and search text.
+pub fn filtered_transactions_with_category<'a>(
+    snapshot: &'a LedgerSnapshot,
+    month_filter: Option<&str>,
+    kind_filter: KindFilter,
+    category_filter: Option<Category>,
+    search: &str,
+) -> Vec<&'a Transaction> {
+    let filter = match category_filter {
+        Some(cat) => CategoryFilter::Builtin(cat),
+        None => CategoryFilter::All,
+    };
+    filtered_transactions_with_filter(snapshot, month_filter, kind_filter, &filter, search)
 }
 
 /// Filters transactions by optional `YYYY-MM` month, transaction kind, and case-insensitive search text.
@@ -169,43 +209,96 @@ pub fn compute_category_breakdown(
 ) -> Vec<CategoryBreakdownItem> {
     let txs = filtered_transactions(snapshot, month_filter, KindFilter::Expense, "");
     let mut spent_by_cat: HashMap<Category, i64> = HashMap::new();
+    let mut spent_by_custom: HashMap<String, i64> = HashMap::new();
     let mut total_spent: i64 = 0;
     for tx in txs {
-        *spent_by_cat.entry(tx.category).or_insert(0) += tx.amount_minor;
+        if let Some(custom) = &tx.custom_category {
+            *spent_by_custom.entry(custom.to_lowercase()).or_insert(0) += tx.amount_minor;
+        } else {
+            *spent_by_cat.entry(tx.category).or_insert(0) += tx.amount_minor;
+        }
         total_spent = total_spent.saturating_add(tx.amount_minor);
     }
 
     let limits_by_cat: HashMap<Category, i64> = snapshot
         .category_budgets
         .iter()
+        .filter(|b| b.custom_category.is_none())
         .map(|b| (b.category, b.monthly_limit_minor))
         .collect();
+
+    let limits_by_custom: HashMap<String, i64> = snapshot
+        .category_budgets
+        .iter()
+        .filter_map(|b| {
+            b.custom_category
+                .as_ref()
+                .map(|c| (c.to_lowercase(), b.monthly_limit_minor))
+        })
+        .collect();
+
+    let make_item = |category: Category,
+                     custom_name: Option<String>,
+                     label: String,
+                     short_tag: String,
+                     color_rgb: (u8, u8, u8),
+                     spent_minor: i64,
+                     limit_minor: i64| {
+        let ratio = if limit_minor > 0 {
+            spent_minor as f32 / limit_minor as f32
+        } else {
+            0.0
+        };
+        let share_ratio = if total_spent > 0 {
+            spent_minor as f32 / total_spent as f32
+        } else {
+            0.0
+        };
+        CategoryBreakdownItem {
+            category,
+            custom_name,
+            label,
+            short_tag,
+            color_rgb,
+            spent_minor,
+            limit_minor,
+            ratio,
+            share_ratio,
+            over_budget: limit_minor > 0 && spent_minor > limit_minor,
+        }
+    };
 
     let mut items: Vec<CategoryBreakdownItem> = Category::EXPENSE_CATEGORIES
         .iter()
         .map(|&cat| {
             let spent_minor = spent_by_cat.get(&cat).copied().unwrap_or(0);
             let limit_minor = limits_by_cat.get(&cat).copied().unwrap_or(0);
-            let ratio = if limit_minor > 0 {
-                spent_minor as f32 / limit_minor as f32
-            } else {
-                0.0
-            };
-            let share_ratio = if total_spent > 0 {
-                spent_minor as f32 / total_spent as f32
-            } else {
-                0.0
-            };
-            CategoryBreakdownItem {
-                category: cat,
+            make_item(
+                cat,
+                None,
+                cat.label().to_string(),
+                cat.short_tag().to_string(),
+                cat.color_rgb(),
                 spent_minor,
                 limit_minor,
-                ratio,
-                share_ratio,
-                over_budget: limit_minor > 0 && spent_minor > limit_minor,
-            }
+            )
         })
         .collect();
+
+    for custom in snapshot.custom_categories.iter().filter(|c| !c.is_income) {
+        let key = custom.name.to_lowercase();
+        let spent_minor = spent_by_custom.get(&key).copied().unwrap_or(0);
+        let limit_minor = limits_by_custom.get(&key).copied().unwrap_or(0);
+        items.push(make_item(
+            Category::Other,
+            Some(custom.name.clone()),
+            custom.name.clone(),
+            custom.short_tag.clone(),
+            custom.color_rgb,
+            spent_minor,
+            limit_minor,
+        ));
+    }
 
     items.sort_by(|a, b| {
         b.spent_minor
