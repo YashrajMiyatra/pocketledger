@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -13,6 +14,15 @@ import java.nio.charset.StandardCharsets;
 
 public final class ExportHelper {
     private ExportHelper() {}
+
+    public static String isSystemDarkMode(Activity activity) {
+        if (activity == null) {
+            return "LIGHT";
+        }
+        int nightFlags = activity.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK;
+        return nightFlags == Configuration.UI_MODE_NIGHT_YES ? "DARK" : "LIGHT";
+    }
 
     public static String shareAndSaveCsv(Activity activity, String fileName, String csvContent) {
         return shareAndSaveFile(activity, fileName, "text/csv", csvContent);

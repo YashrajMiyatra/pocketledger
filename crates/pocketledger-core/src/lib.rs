@@ -10,7 +10,7 @@ pub use analytics::{
     filtered_transactions_with_filter, CategoryBreakdownItem, CategoryFilter, KindFilter,
     LedgerSummary, MonthlyTrendPoint,
 };
-pub use db::{AccountRecord, GoogleAuthConfig, PocketDb};
+pub use db::{AccountRecord, GoogleAuthConfig, PocketDb, ThemeMode};
 pub use model::{
     build_month_calendar, default_category_budgets, parse_non_negative_minor, parse_positive_minor,
     shift_iso_date_days, step_year_month, today_iso_date, validate_iso_date, BudgetRule,
@@ -511,6 +511,25 @@ mod tests {
 
         assert!(ledger.delete_custom_category(cid));
         assert!(ledger.get_transaction(tx_id).unwrap().custom_category.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn theme_and_privacy_preferences_persist_in_sqlite() {
+        let dir = unique_temp_dir("prefs");
+        let db = PocketDb::open_or_migrate(&dir).unwrap();
+        assert_eq!(db.theme_mode().unwrap(), ThemeMode::System);
+        assert!(!db.hide_balances().unwrap());
+
+        db.set_theme_mode(ThemeMode::Light).unwrap();
+        db.set_hide_balances(true).unwrap();
+
+        let reopened = PocketDb::open_or_migrate(&dir).unwrap();
+        assert_eq!(reopened.theme_mode().unwrap(), ThemeMode::Light);
+        assert!(reopened.hide_balances().unwrap());
+
+        reopened.set_theme_mode(ThemeMode::Dark).unwrap();
+        assert_eq!(reopened.theme_mode().unwrap(), ThemeMode::Dark);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

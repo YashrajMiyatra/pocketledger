@@ -9,6 +9,52 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeMode {
+    #[default]
+    System = 0,
+    Light = 1,
+    Dark = 2,
+}
+
+impl ThemeMode {
+    pub fn from_index(idx: i32) -> Self {
+        match idx {
+            1 => Self::Light,
+            2 => Self::Dark,
+            _ => Self::System,
+        }
+    }
+
+    pub fn from_code(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::System,
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "Auto",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+
+    pub fn index(self) -> i32 {
+        self as i32
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountRecord {
     pub id: u64,
@@ -884,6 +930,26 @@ impl PocketDb {
 
     pub fn sign_out(&self) -> io::Result<()> {
         self.delete_meta("active_account_id")
+    }
+
+    pub fn theme_mode(&self) -> io::Result<ThemeMode> {
+        let raw = self.get_meta("theme_mode")?;
+        Ok(raw
+            .as_deref()
+            .map(ThemeMode::from_code)
+            .unwrap_or(ThemeMode::System))
+    }
+
+    pub fn set_theme_mode(&self, mode: ThemeMode) -> io::Result<()> {
+        self.set_meta("theme_mode", mode.code())
+    }
+
+    pub fn hide_balances(&self) -> io::Result<bool> {
+        Ok(self.get_meta("hide_balances")?.as_deref() == Some("1"))
+    }
+
+    pub fn set_hide_balances(&self, hidden: bool) -> io::Result<()> {
+        self.set_meta("hide_balances", if hidden { "1" } else { "0" })
     }
 
     pub fn stats_summary(&self) -> io::Result<(usize, usize)> {

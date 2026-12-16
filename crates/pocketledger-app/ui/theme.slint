@@ -1,16 +1,35 @@
+import { Palette as SystemPalette } from "std-widgets.slint";
+
 export global Palette {
-    out property <color> bg-root: #0b1220;
-    out property <color> bg-card: #151f32;
-    out property <color> bg-card-alt: #1c2942;
-    out property <color> bg-input: #0f172a;
-    out property <color> border-subtle: #26344d;
-    out property <color> border-focus: #38bdf8;
-    out property <color> text-primary: #f8fafc;
-    out property <color> text-secondary: #94a3b8;
-    out property <color> text-muted: #64748b;
-    out property <color> accent-sky: #38bdf8;
-    out property <color> accent-emerald: #10b981;
-    out property <color> accent-amber: #f59e0b;
-    out property <color> accent-rose: #f43f5e;
-    out property <color> nav-bg: #111a2c;
+    // 0 = Auto (Device), 1 = Light, 2 = Dark
+    in-out property <int> theme-mode: 0;
+    // Set by Android JNI (since android-activity backend does not populate SystemPalette.color-scheme)
+    in-out property <bool> has-native-dark: false;
+    in-out property <bool> native-dark: false;
+
+    out property <bool> system-is-dark: root.has-native-dark
+        ? root.native-dark
+        : (SystemPalette.color-scheme == ColorScheme.dark);
+    out property <bool> is-dark: root.theme-mode == 2
+        ? true
+        : (root.theme-mode == 1 ? false : root.system-is-dark);
+
+    out property <color> bg-root: root.is-dark ? #0b1220 : #f1f5f9;
+    out property <color> bg-card: root.is-dark ? #151f32 : #ffffff;
+    out property <color> bg-card-alt: root.is-dark ? #1c2942 : #e2e8f0;
+    out property <color> bg-input: root.is-dark ? #0f172a : #f8fafc;
+    out property <color> border-subtle: root.is-dark ? #26344d : #cbd5e1;
+    out property <color> border-focus: root.is-dark ? #38bdf8 : #0284c7;
+    out property <color> text-primary: root.is-dark ? #f8fafc : #0f172a;
+    out property <color> text-secondary: root.is-dark ? #94a3b8 : #475569;
+    out property <color> text-muted: root.is-dark ? #64748b : #64748b;
+    out property <color> accent-sky: root.is-dark ? #38bdf8 : #0284c7;
+    out property <color> accent-emerald: root.is-dark ? #10b981 : #059669;
+    out property <color> accent-amber: root.is-dark ? #f59e0b : #d97706;
+    out property <color> accent-rose: root.is-dark ? #f43f5e : #e11d48;
+    out property <color> on-sky: root.is-dark ? #082f49 : #ffffff;
+    out property <color> on-emerald: root.is-dark ? #052e16 : #ffffff;
+    out property <color> nav-bg: root.is-dark ? #111a2c : #ffffff;
+    out property <color> modal-scrim: root.is-dark ? #020617cc : #0f172a88;
+    out property <color> swatch-ring: root.is-dark ? #ffffff : #0f172a;
 }

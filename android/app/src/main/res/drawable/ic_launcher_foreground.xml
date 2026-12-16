@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Wallet body inside adaptive 66dp safe zone (24..84) -->
+    <path
+        android:fillColor="#0EA5E9"
+        android:pathData="M30,31 L74,31 C78.4,31 82,34.6 82,39 L82,69 C82,73.4 78.4,77 74,77 L30,77 C25.6,77 22,73.4 22,69 L22,39 C22,34.6 25.6,31 30,31 Z" />
+    <!-- Top card tuck accent -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M28,27 L67,27 C70.3,27 73,29.7 73,33 L28,33 C25.8,33 24,31.2 24,29 C24,27.9 25.8,27 28,27 Z" />
+    <!-- Crisp inner ledger plate -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M29,39 L63,39 C64.7,39 66,40.3 66,42 L66,66 C66,67.7 64.7,69 63,69 L29,69 C27.3,69 26,67.7 26,66 L26,42 C26,40.3 27.3,39 29,39 Z" />
+    <!-- Three ledger bars inside wallet -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M32,45 L56,45 C57.1,45 58,45.9 58,47 C58,48.1 57.1,49 56,49 L32,49 C30.9,49 30,48.1 30,47 C30,45.9 30.9,45 32,45 Z" />
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M32,53 L50,53 C51.1,53 52,53.9 52,55 C52,56.1 51.1,57 50,57 L32,57 C30.9,57 30,56.1 30,55 C30,53.9 30.9,53 32,53 Z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M32,61 L45,61 C46.1,61 47,61.9 47,63 C47,64.1 46.1,65 45,65 L32,65 C30.9,65 30,64.1 30,63 C30,61.9 30.9,61 32,61 Z" />
+    <!-- Right clasp & emerald coin -->
+    <path
+        android:fillColor="#0B1220"
+        android:pathData="M68,48 L84,48 L84,60 L68,60 C64.7,60 62,57.3 62,54 C62,50.7 64.7,48 68,48 Z" />
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M71,50 A4,4 0 1,0 71,58 A4,4 0 1,0 71,50 Z" />
+</vector>

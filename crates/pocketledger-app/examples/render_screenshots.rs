@@ -57,32 +57,43 @@ fn main() {
     let ui = build_ui(temp_data.clone()).expect("Failed to build UI");
     ui.show().expect("Failed to show headless UI");
     ui.set_show_auth_page(false);
+    ui.invoke_select_theme_mode(2); // Dark theme showcase
 
-    // 1. Overview
+    // 1. Overview (Dark)
     ui.set_active_tab(0);
     capture(&window, &out_dir.join("01_overview.ppm"));
 
-    // 2. Activity
+    // 2. Activity (Dark)
     ui.set_active_tab(1);
     capture(&window, &out_dir.join("02_activity.ppm"));
 
-    // 3. Budgets
+    // 3. Budgets (Dark)
     ui.set_active_tab(2);
     capture(&window, &out_dir.join("03_budgets.ppm"));
 
-    // 4. Settings
+    // 4. Settings (Dark)
     ui.set_active_tab(3);
     capture(&window, &out_dir.join("04_settings.ppm"));
 
-    // 5. Add/Edit Modal over Overview
+    // 5. Add/Edit Modal over Overview (Dark)
     ui.set_active_tab(0);
     ui.invoke_open_edit_modal(3);
     capture(&window, &out_dir.join("05_edit_modal.ppm"));
 
-    // 6. Sign In / Sign Up screen
+    // 6. Sign In / Sign Up screen (Dark)
     ui.set_show_auth_page(true);
     ui.set_auth_is_signup(true);
     capture(&window, &out_dir.join("06_auth.ppm"));
+
+    // 7-8. Light theme showcase (Overview & Settings)
+    ui.set_show_auth_page(false);
+    ui.set_show_add_modal(false);
+    ui.invoke_select_theme_mode(1);
+    ui.set_active_tab(0);
+    capture(&window, &out_dir.join("07_light_overview.ppm"));
+
+    ui.set_active_tab(3);
+    capture(&window, &out_dir.join("08_light_settings.ppm"));
 
     let _ = fs::remove_dir_all(&temp_data);
     println!("Rendered PPM frames to {}", out_dir.display());

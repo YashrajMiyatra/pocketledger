@@ -12,13 +12,15 @@ PocketLedger helps you track daily income and expenses, monitor monthly spending
 | :---: | :---: | :---: |
 | <img src="docs/screenshots/01_overview.png" width="240" alt="Overview tab" /> | <img src="docs/screenshots/02_activity.png" width="240" alt="Activity tab" /> | <img src="docs/screenshots/03_budgets.png" width="240" alt="Budgets tab" /> |
 
-| Settings & Export | Add / Edit Transaction | Sign In & Sign Up |
+| Settings & Export | Light Theme | Sign In & Sign Up |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/04_settings.png" width="240" alt="Settings tab" /> | <img src="docs/screenshots/05_edit_modal.png" width="240" alt="Edit transaction modal" /> | <img src="docs/screenshots/06_auth.png" width="240" alt="Sign In and Sign Up screen" /> |
+| <img src="docs/screenshots/04_settings.png" width="240" alt="Settings tab" /> | <img src="docs/screenshots/07_light_overview.png" width="240" alt="Light theme Overview" /> | <img src="docs/screenshots/06_auth.png" width="240" alt="Sign In and Sign Up screen" /> |
 
 ---
 
 ## What It Does
+
+- **Brand Identity & Adaptive Light/Dark Theme**: Features the custom PocketLedger wallet-ledger launcher icon (Android adaptive + iOS AppIcon) and top bar / auth emblem, plus persistent **Auto (Device) / Light / Dark** appearance modes synced with your phone's OS theme and a one-tap **Hide Balances** privacy toggle.
 
 - **Monthly Overview, Spending Breakdown & 4-Month Trend**: Shows net balance, income vs. spending, overall budget progress, segmented category spending chart, a 4-month cashflow comparison bar chart, tappable top spending categories, and recent entries.
 - **Full Activity Log, Category Filter & Undo Delete**: Filter by `All`, `Expenses`, or `Income`, tap category filter chips (or tap a category on Overview), search titles/categories/notes in real time, tap any row to edit, or delete with an in-app **Undo** banner.

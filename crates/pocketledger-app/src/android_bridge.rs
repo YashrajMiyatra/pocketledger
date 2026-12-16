@@ -21,6 +21,10 @@ bind_java_type! {
             name = "shareAndSaveFile",
             sig = (activity: AndroidActivity, file_name: JString, mime_type: JString, content: JString) -> JString,
         },
+        static fn is_system_dark_mode {
+            name = "isSystemDarkMode",
+            sig = (activity: AndroidActivity) -> JString,
+        },
     }
 }
 
@@ -77,6 +81,14 @@ pub fn share_and_save_file(
         } else {
             Ok(result.to_string())
         }
+    })
+}
+
+pub fn is_system_dark_mode(app: &AndroidApp) -> Result<bool, String> {
+    with_activity_env(app, "Android theme query error", |env, activity, loader_ctx| {
+        let _ = ExportHelperAPI::get(env, loader_ctx)?;
+        let result = ExportHelper::is_system_dark_mode(env, activity)?;
+        Ok(!result.is_null() && result.to_string() == "DARK")
     })
 }
 
